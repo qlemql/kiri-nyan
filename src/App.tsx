@@ -1,0 +1,24 @@
+import { Overlays } from '@/components/Overlays';
+import { DojoScreen } from '@/screens/DojoScreen';
+import { HomeScreen } from '@/screens/HomeScreen';
+import { PassScreen } from '@/screens/PassScreen';
+import { PlayScreen } from '@/screens/PlayScreen';
+import { ShopScreen } from '@/screens/ShopScreen';
+import { useKiriStore } from '@/stores/useKiriStore';
+
+export const App = () => {
+  const route = useKiriStore((s) => s.route);
+
+  return (
+    <div className="app-frame">
+      <div className="device-shell">
+        {route === 'home' && <HomeScreen />}
+        {route === 'play' && <PlayScreen />}
+        {route === 'dojo' && <DojoScreen />}
+        {route === 'pass' && <PassScreen />}
+        {route === 'shop' && <ShopScreen />}
+        <Overlays />
+      </div>
+    </div>
+  );
+};

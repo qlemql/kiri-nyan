@@ -1,0 +1,48 @@
+import { Capacitor } from '@capacitor/core';
+import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
+
+class HapticsManager {
+  private enabled = true;
+
+  setEnabled = (enabled: boolean): void => {
+    this.enabled = enabled;
+  };
+
+  light = (): void => {
+    if (!this.enabled) return;
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
+    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(8);
+    }
+  };
+
+  slash = (): void => {
+    if (!this.enabled) return;
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => undefined);
+    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(18);
+    }
+  };
+
+  heavy = (): void => {
+    if (!this.enabled) return;
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.impact({ style: ImpactStyle.Heavy }).catch(() => undefined);
+    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([20, 15, 25]);
+    }
+  };
+
+  success = (): void => {
+    if (!this.enabled) return;
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.notification({ type: NotificationType.Success }).catch(() => undefined);
+    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate([12, 20, 22]);
+    }
+  };
+}
+
+export const haptics = new HapticsManager();
