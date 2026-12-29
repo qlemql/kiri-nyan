@@ -1,3 +1,4 @@
+import { AdMob } from '@capacitor-community/admob';
 import { Capacitor } from '@capacitor/core';
 
 export type AdPlatform = 'ios' | 'android' | 'web';
@@ -7,7 +8,9 @@ export type RewardedPlacement =
   | 'double_gold'
   | 'booster_shield'
   | 'booster_head_start'
-  | 'daily_bounty_bonus';
+  | 'daily_bounty_bonus'
+  | 'trial_blade'
+  | 'shop_free_gold';
 
 export interface AdUnitGroup {
   readonly rewarded: string;
@@ -15,28 +18,61 @@ export interface AdUnitGroup {
   readonly banner: string;
 }
 
+const envStr = (key: string, fallback: string): string => {
+  const val = (import.meta.env as Record<string, unknown>)[key];
+  return typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
+};
+
 /**
- * Google AdMob 공식 테스트 광고 단위 ID.
- * 프로덕션 양대 스토어 배포 전 AdMob 콘솔에서 발급한 실제 광고 단위 ID로 교체하세요.
- * - Android 앱 ID: AndroidManifest.xml (com.google.android.gms.ads.APPLICATION_ID)
- * - iOS 앱 ID: Info.plist (GADApplicationIdentifier)
+ * AdMob 광고 활성화 플래그.
+ * - 기본값 `false`: AdMob 미연동 선출시(무광고 · IAP 중심 수익화) 모드.
+ * - 추후 AdMob 승인 및 실제 단위 ID 세팅 후 `.env`에 `VITE_ADMOB_ENABLED=true`를 넣으면
+ *   전면/보상형 광고와 ATT 권한 요청이 즉시 활성화됩니다.
+ */
+export const isAdMobEnabled = (): boolean => {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_ENABLED;
+  return raw === 'true' || raw === true;
+};
+
+const isAdMobTestMode = (): boolean => {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_TEST_MODE;
+  if (raw === 'false' || raw === false) return false;
+  return true;
+};
+
+/**
+ * Google AdMob 광고 단위 ID (`.env` 미설정 시 Google 공식 테스트 ID 사용).
+ * - iOS 앱 ID: `ios/App/App/Info.plist` (`GADApplicationIdentifier`)
+ * - Android 앱 ID: `AndroidManifest.xml` (`com.google.android.gms.ads.APPLICATION_ID`)
  */
 export const ADMOB_IDS: Record<'ios' | 'android', AdUnitGroup> = {
   ios: {
-    // PRODUCTION_SWAP: iOS 보상형 광고 단위 ID (ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX)
-    rewarded: 'ca-app-pub-3940256099942544/1712485313',
-    // PRODUCTION_SWAP: iOS 전면 광고 단위 ID
-    interstitial: 'ca-app-pub-3940256099942544/4411468910',
-    // PRODUCTION_SWAP: iOS 배너 광고 단위 ID
-    banner: 'ca-app-pub-3940256099942544/2934735716',
+    rewarded: envStr(
+      'VITE_ADMOB_IOS_REWARDED_ID',
+      'ca-app-pub-3940256099942544/1712485313',
+    ),
+    interstitial: envStr(
+      'VITE_ADMOB_IOS_INTERSTITIAL_ID',
+      'ca-app-pub-3940256099942544/4411468910',
+    ),
+    banner: envStr(
+      'VITE_ADMOB_IOS_BANNER_ID',
+      'ca-app-pub-3940256099942544/2934735716',
+    ),
   },
   android: {
-    // PRODUCTION_SWAP: Android 보상형 광고 단위 ID (ca-app-pub-XXXXXXXXXXXXXXXX/XXXXXXXXXX)
-    rewarded: 'ca-app-pub-3940256099942544/5224354917',
-    // PRODUCTION_SWAP: Android 전면 광고 단위 ID
-    interstitial: 'ca-app-pub-3940256099942544/1033173712',
-    // PRODUCTION_SWAP: Android 배너 광고 단위 ID
-    banner: 'ca-app-pub-3940256099942544/6300978111',
+    rewarded: envStr(
+      'VITE_ADMOB_ANDROID_REWARDED_ID',
+      'ca-app-pub-3940256099942544/5224354917',
+    ),
+    interstitial: envStr(
+      'VITE_ADMOB_ANDROID_INTERSTITIAL_ID',
+      'ca-app-pub-3940256099942544/1033173712',
+    ),
+    banner: envStr(
+      'VITE_ADMOB_ANDROID_BANNER_ID',
+      'ca-app-pub-3940256099942544/6300978111',
+    ),
   },
 } as const;
 
@@ -45,10 +81,26 @@ export const ADMOB_IDS: Record<'ios' | 'android', AdUnitGroup> = {
  * 첫 2판은 온보딩 보호 구간으로 전면 광고를 노출하지 않으며,
  * 이후 3판 주기로 1회 노출합니다.
  */
+export const INTERSTITIAL_COOLDOWN_MS = 90_000;
+export const MAX_SHOP_FREE_GOLD_PER_DAY = 3;
+
 export const INTERSTITIAL_POLICY = {
   onboardingProtectedRuns: 2,
   runsPerInterstitial: 3,
+  cooldownMs: INTERSTITIAL_COOLDOWN_MS,
 } as const;
+
+export interface InterstitialCheckOptions {
+  lastInterstitialAt?: number;
+  nowMs?: number;
+  watchedRewardedThisRun?: boolean;
+}
+
+export interface InterstitialCheckParams extends InterstitialCheckOptions {
+  adsRemoved: boolean;
+  totalRuns: number;
+  runsSinceInterstitial: number;
+}
 
 export interface AdShowResult {
   shown: boolean;
@@ -56,6 +108,8 @@ export interface AdShowResult {
   platform: AdPlatform;
   adUnitId: string | null;
 }
+
+let adMobInitialized = false;
 
 /**
  * 현재 실행 환경이 네이티브 앱 스토어(iOS / Android)인지 판별합니다.
@@ -88,29 +142,135 @@ export const getAdUnitId = (format: AdFormat): string | null => {
 };
 
 /**
- * 전면 광고(Interstitial) 노출 여부를 판정합니다.
- * - 광고 제거 상품 구매(`adsRemoved === true`) 시 영구 미노출
- * - 온보딩 보호: 첫 2판(`totalRuns <= 2`)은 미노출
- * - 이후 3판마다(`runsSinceInterstitial >= 3`) 1회 노출
+ * 네이티브 앱 부팅 시 ATT 권한(iOS) 요청 및 AdMob SDK 초기화를 수행합니다.
  */
-export const shouldTriggerInterstitial = (
-  adsRemoved: boolean,
-  totalRuns: number,
-  runsSinceInterstitial: number,
-): boolean => {
-  if (adsRemoved) {
+export const initAdMob = async (): Promise<boolean> => {
+  if (!isAdMobEnabled()) return false;
+  if (adMobInitialized) return true;
+  if (!isNativeStorePlatform()) return false;
+
+  try {
+    if (getAdPlatform() === 'ios') {
+      try {
+        await AdMob.requestTrackingAuthorization();
+      } catch {
+        // ATT 거부 또는 시뮬레이터 환경에서도 비맞춤형 광고 초기화 진행
+      }
+    }
+    await AdMob.initialize({
+      initializeForTesting: isAdMobTestMode(),
+    });
+    adMobInitialized = true;
+    return true;
+  } catch {
+    adMobInitialized = false;
     return false;
   }
-  if (totalRuns <= INTERSTITIAL_POLICY.onboardingProtectedRuns) {
-    return false;
-  }
-  return runsSinceInterstitial >= INTERSTITIAL_POLICY.runsPerInterstitial;
 };
 
 /**
+ * 네이티브 보상형 광고를 로드하고 재생합니다.
+ */
+export const showNativeRewardedAd = async (
+  _placement: RewardedPlacement,
+): Promise<AdShowResult> => {
+  const platform = getAdPlatform();
+  const adUnitId = getAdUnitId('rewarded');
+  if (platform === 'web' || !adUnitId) {
+    return { shown: false, rewarded: false, platform, adUnitId: null };
+  }
+
+  try {
+    if (!adMobInitialized) {
+      await initAdMob();
+    }
+    await AdMob.prepareRewardVideoAd({
+      adId: adUnitId,
+      isTesting: isAdMobTestMode(),
+    });
+    const reward = await AdMob.showRewardVideoAd();
+    return {
+      shown: true,
+      rewarded: Boolean(reward),
+      platform,
+      adUnitId,
+    };
+  } catch {
+    return { shown: false, rewarded: false, platform, adUnitId };
+  }
+};
+
+/**
+ * 네이티브 전면 광고를 로드하고 재생합니다.
+ */
+export const showNativeInterstitialAd = async (): Promise<AdShowResult> => {
+  const platform = getAdPlatform();
+  const adUnitId = getAdUnitId('interstitial');
+  if (platform === 'web' || !adUnitId) {
+    return { shown: false, rewarded: false, platform, adUnitId: null };
+  }
+
+  try {
+    if (!adMobInitialized) {
+      await initAdMob();
+    }
+    await AdMob.prepareInterstitial({
+      adId: adUnitId,
+      isTesting: isAdMobTestMode(),
+    });
+    await AdMob.showInterstitial();
+    return { shown: true, rewarded: false, platform, adUnitId };
+  } catch {
+    return { shown: false, rewarded: false, platform, adUnitId };
+  }
+};
+
+/**
+ * 전면 광고(Interstitial) 노출 여부를 판정합니다.
+ */
+export function shouldTriggerInterstitial(params: InterstitialCheckParams): boolean;
+export function shouldTriggerInterstitial(
+  adsRemoved: boolean,
+  totalRuns: number,
+  runsSinceInterstitial: number,
+  options?: InterstitialCheckOptions,
+): boolean;
+export function shouldTriggerInterstitial(
+  adsRemovedOrParams: boolean | InterstitialCheckParams,
+  totalRunsArg?: number,
+  runsSinceInterstitialArg?: number,
+  optionsArg?: InterstitialCheckOptions,
+): boolean {
+  const params: InterstitialCheckParams =
+    typeof adsRemovedOrParams === 'object'
+      ? adsRemovedOrParams
+      : {
+          adsRemoved: adsRemovedOrParams,
+          totalRuns: totalRunsArg ?? 0,
+          runsSinceInterstitial: runsSinceInterstitialArg ?? 0,
+          ...optionsArg,
+        };
+
+  if (params.adsRemoved) {
+    return false;
+  }
+  if (params.totalRuns <= INTERSTITIAL_POLICY.onboardingProtectedRuns) {
+    return false;
+  }
+  if (params.watchedRewardedThisRun) {
+    return false;
+  }
+  if (params.lastInterstitialAt !== undefined) {
+    const now = params.nowMs ?? Date.now();
+    if (now - params.lastInterstitialAt < INTERSTITIAL_COOLDOWN_MS) {
+      return false;
+    }
+  }
+  return params.runsSinceInterstitial >= INTERSTITIAL_POLICY.runsPerInterstitial;
+}
+
+/**
  * 보상형 광고 요청 메타데이터를 생성합니다.
- * 네이티브 빌드에서는 `@capacitor-community/admob`의 `AdMob.prepareRewardVideoAd` 및
- * `AdMob.showRewardVideoAd`로 연결합니다.
  */
 export const buildRewardedAdRequest = (
   placement: RewardedPlacement,
@@ -131,8 +291,6 @@ export const buildRewardedAdRequest = (
 
 /**
  * 전면 광고 요청 메타데이터를 생성합니다.
- * 네이티브 빌드에서는 `@capacitor-community/admob`의 `AdMob.prepareInterstitial` 및
- * `AdMob.showInterstitial`로 연결합니다.
  */
 export const buildInterstitialAdRequest = (): {
   platform: AdPlatform;

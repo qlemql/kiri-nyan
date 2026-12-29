@@ -38,4 +38,28 @@ describe('일섬! 벚꽃 냥 App navigation & monetized screens', () => {
     expect(screen.getByLabelText('일섬 벚꽃 냥 게임 캔버스')).toBeInTheDocument();
     expect(screen.getByText('수호')).toBeInTheDocument();
   });
+
+  it('opens Settings modal from Home with BGM/SFX/Haptics toggles, closes it, and opens Pause modal from Play', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Open Settings modal from Home
+    await user.click(screen.getByRole('button', { name: '설정' }));
+    expect(screen.getByRole('dialog', { name: '설정' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /효과음 \(SFX\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /배경음 \(BGM\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /진동 \(Haptics\)/ })).toBeInTheDocument();
+
+    // Close Settings modal
+    await user.click(screen.getByRole('button', { name: '닫기' }));
+    expect(screen.queryByRole('dialog', { name: '설정' })).not.toBeInTheDocument();
+
+    // Launch Play and open Pause modal
+    await user.click(screen.getByRole('button', { name: /바로 출격/ }));
+    expect(screen.getByLabelText('일섬 벚꽃 냥 게임 캔버스')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '일시정지' }));
+    expect(screen.getByRole('dialog', { name: '일시정지' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '계속하기' })).toBeInTheDocument();
+  });
 });

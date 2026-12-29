@@ -17,12 +17,24 @@ class HapticsManager {
     }
   };
 
-  slash = (): void => {
+  selectionChanged = (): void => {
     if (!this.enabled) return;
     if (Capacitor.isNativePlatform()) {
-      void Haptics.impact({ style: ImpactStyle.Medium }).catch(() => undefined);
+      void Haptics.selectionChanged().catch(() => undefined);
     } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(18);
+      navigator.vibrate(4);
+    }
+  };
+
+  slash = (multi = 1): void => {
+    if (!this.enabled) return;
+    const isMulti = multi >= 2;
+    if (Capacitor.isNativePlatform()) {
+      void Haptics.impact({
+        style: isMulti ? ImpactStyle.Heavy : ImpactStyle.Medium,
+      }).catch(() => undefined);
+    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      navigator.vibrate(isMulti ? [16, 12, 24] : 18);
     }
   };
 

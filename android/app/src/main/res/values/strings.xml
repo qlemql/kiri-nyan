@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">일섬! 벚꽃 냥</string>
+    <string name="title_activity_main">일섬! 벚꽃 냥</string>
+    <string name="package_name">com.kirinyan.slash</string>
+    <string name="custom_url_scheme">com.kirinyan.slash</string>
+</resources>

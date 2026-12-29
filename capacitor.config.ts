@@ -8,8 +8,10 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
   },
   ios: {
-    contentInset: 'always',
+    contentInset: 'never',
     preferredContentMode: 'mobile',
+    scrollEnabled: false,
+    backgroundColor: '#F6EFE0',
   },
   android: {
     backgroundColor: '#F6EFE0',

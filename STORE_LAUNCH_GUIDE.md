@@ -1,6 +1,23 @@
 # 일섬! 벚꽃 냥 (Kiri Nyan) — 양대 스토어 수익화 & 런칭 플레이북
 
-본 문서는 **일섬! 벚꽃 냥 (Kiri Nyan)**(`com.kirinyan.slash`)의 Google Play 및 Apple App Store 정식 출시를 위한 하이브리드 수익화(Hybrid Monetization), 핵심 KPI 목표, Capacitor + AdMob + RevenueCat 연동, 그리고 한국/글로벌 ASO 전략을 정리한 실전 런칭 가이드입니다.
+본 문서는 **일섬! 벚꽃 냥 (Kiri Nyan)**(`com.kirinyan.slash`)의 Google Play 및 Apple App Store 정식 출시를 위한 **무광고 선출시(IAP-First) 전략**, 하이브리드 수익화 전환 로드맵, Capacitor + RevenueCat + AdMob 연동 가이드를 정리한 실전 런칭 플레이북입니다.
+
+---
+
+## 0. AdMob 없이 먼저 출시하는 전략 (Ad-Free IAP-First Launch)
+
+AdMob 계정 승인이나 광고 단위 세팅이 아직 완료되지 않았을 때는 **테스트 광고 ID나 가짜 "광고 시청" 버튼을 넣은 채 제출하면 App Store / Google Play 심사에서 즉시 거절**됩니다.
+
+이를 해결하기 위해 본 프로젝트는 `src/services/monetization/adAdapter.ts`의 **`isAdMobEnabled()` 플래그(기본값 `false`)**를 중심으로 **무광고 · IAP 우선 선출시 아키텍처**를 구현했습니다.
+
+- **심사 리스크 제로**: `VITE_ADMOB_ENABLED`가 `true`가 아닐 때는 AdMob 초기화·ATT 추적 팝업·전면 광고·가짜 보상형 광고 버튼이 **전혀 노출되지 않습니다**.
+- **광고 지면을 IAP 전환 & 리텐션 지면으로 치환**:
+  1. **부활(Revive)**: `오늘의 무료 부활(1일 1회 · VIP 2회)` → `부활권(Revive Ticket)` → `300냥 즉시 부활` → 냥 부족 시 `금화+부활권 팩(₩2,200)` 1탭 전환
+  2. **기존 `광고 제거(₩5,500)` → `황금 2배 영구 축복(₩5,500)`**: 모든 출격·방치 냥을 영구 2배로 지급하며, 추후 AdMob 도입 시 조기 구매자에게 평생 광고 제거까지 자동 포함
+  3. **명검 체험**: 광고 대신 `오늘의 무료 1판 체험(1일 1회)` 제공 → `황금 천룡도` 체감 후 스타터 팩(₩3,300) 전환 유도
+  4. **천상 등반 패스 (VIP ₩6,600)**: 8단계(40m~1,500m) 총 **24,000냥** 보상 + 매일 무료 부활 +1회 + 영구 냥 +20%
+  5. **상점 무료 지원금**: 1일 무료 도장 지원금으로 상점 재방문 습관 형성
+- **추후 AdMob 승인 후 1분 만에 활성화**: `.env`에 `VITE_ADMOB_ENABLED=true`, `VITE_ADMOB_TEST_MODE=false` 및 실제 광고 단위 ID만 추가하고 재빌드하면 하이브리드 수익화로 즉시 전환됩니다.
 
 ---
 

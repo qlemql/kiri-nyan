@@ -8,9 +8,55 @@ export type TargetKind =
   | 'spike'
   | 'boss'
   | 'archer'
-  | 'shielded';
+  | 'shielded'
+  | 'phantom'
+  | 'charger';
 
-export type BladeId = 'sakura' | 'crimson' | 'gold_dragon' | 'jade_ink';
+export type BladeId =
+  | 'sakura'
+  | 'crimson'
+  | 'gold_dragon'
+  | 'jade_ink'
+  | 'phantom_violet'
+  | 'eclipse_blade';
+
+export type CatSkinId =
+  | 'classic'
+  | 'calico'
+  | 'shadow'
+  | 'sakura_lord'
+  | 'moon_fox'
+  | 'emperor';
+
+export type AltitudeZoneId =
+  | 'sakura_village'
+  | 'sunset_bamboo'
+  | 'moonlit_shrine'
+  | 'blood_citadel'
+  | 'celestial_clouds'
+  | 'abyss_eclipse';
+
+export interface CatSkinDef {
+  id: CatSkinId;
+  name: string;
+  tagline: string;
+  perkLabel: string;
+  cost: number;
+  furColor: string;
+  accentColor: string;
+  eyeColor: string;
+  bonusGoldPct: number;
+}
+
+export interface ConsumableBundleDef {
+  id: 'shield_pack' | 'headstart_pack' | 'revive_pack';
+  boosterId: PreRunBoosterId | 'revive';
+  name: string;
+  desc: string;
+  count: number;
+  cost: number;
+  badge?: string;
+}
 
 export type TrainingKey = 'slashWidth' | 'focusTime' | 'goldBonus';
 
@@ -20,8 +66,31 @@ export type StoreOfferId =
   | 'starter_ronin'
   | 'climb_pass_vip'
   | 'remove_ads'
+  | 'master_bundle'
   | 'gold_small'
   | 'gold_big';
+
+export type DailyChallengeModifier = 'bomb_fest' | 'gold_rush' | 'archer_gauntlet';
+
+export interface DailyChallengeDef {
+  date: string;
+  modifier: DailyChallengeModifier;
+  name: string;
+  desc: string;
+  targetMeters: number;
+  rewardGold: number;
+  rewardShieldTickets: number;
+}
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  desc: string;
+  badgeTitle: string;
+  metric: 'bestHeight' | 'totalSliced' | 'totalBossesDefeated' | 'ownedBlades' | 'ownedSkins' | 'totalRuns';
+  target: number;
+  rewardGold: number;
+}
 
 export interface BladeDef {
   id: BladeId;
@@ -49,6 +118,11 @@ export interface TargetEntity {
   hitFlash: number;
   shieldAngle?: number;
   fireTimer?: number;
+  phaseTimer?: number;
+  isPhasedOut?: boolean;
+  chargeTimer?: number;
+  chargeState?: 'idle' | 'telegraph' | 'dashing';
+  chargeAngle?: number;
   alive: boolean;
 }
 
@@ -133,12 +207,13 @@ export interface PlayHudState {
   maxDashes: number;
   fever: number;
   isSakuraRush: boolean;
+  rushChain?: number;
   isSlowMo: boolean;
   shieldActive: boolean;
   started: boolean;
   canRevive: boolean;
   gameOver: boolean;
-  deathReason: 'mist' | 'spike' | null;
+  deathReason: 'mist' | 'spike' | 'arrow' | null;
 }
 
 export interface DailyBounty {
@@ -166,8 +241,11 @@ export interface StoreOffer {
   priceLabel: string;
   badge?: string;
   gold?: number;
+  reviveTickets?: number;
   unlockBlade?: BladeId;
+  unlockSkin?: CatSkinId;
   removesAds?: boolean;
+  grantsDoubleGold?: boolean;
   unlocksPassVip?: boolean;
 }
 
@@ -183,6 +261,16 @@ export interface PlayerSave {
   training: Record<TrainingKey, number>;
   ownedBlades: BladeId[];
   equippedBlade: BladeId;
+  ownedSkins?: CatSkinId[];
+  equippedSkin?: CatSkinId;
+  consumables?: Record<PreRunBoosterId, number>;
+  reviveTickets?: number;
+  dailyFreeReviveDate?: string;
+  dailyFreeRevivesUsed?: number;
+  dailyTrialBladeDate?: string;
+  dailyTrialBladeUsed?: boolean;
+  luckyPouchClaimsToday?: number;
+  luckyPouchDate?: string;
   activeBoosters: Record<PreRunBoosterId, boolean>;
   adsRemoved: boolean;
   starterBought: boolean;
@@ -193,6 +281,16 @@ export interface PlayerSave {
   lastCheckInDate: string | null;
   bountyDate: string;
   bounties: DailyBounty[];
+  lastActiveAt?: number;
+  claimedAchievements?: string[];
+  equippedTitle?: string;
+  dailyChallengeDate?: string;
+  dailyChallengeBestMeters?: number;
+  dailyChallengeClaimed?: boolean;
+  masterBundleBought?: boolean;
+  tutorialSeen?: boolean;
+  nickname?: string;
   soundOn: boolean;
+  bgmOn?: boolean;
   hapticsOn: boolean;
 }

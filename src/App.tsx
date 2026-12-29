@@ -1,3 +1,4 @@
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Overlays } from '@/components/Overlays';
 import { DojoScreen } from '@/screens/DojoScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
@@ -12,12 +13,14 @@ export const App = () => {
   return (
     <div className="app-frame">
       <div className="device-shell">
-        {route === 'home' && <HomeScreen />}
-        {route === 'play' && <PlayScreen />}
-        {route === 'dojo' && <DojoScreen />}
-        {route === 'pass' && <PassScreen />}
-        {route === 'shop' && <ShopScreen />}
-        <Overlays />
+        <ErrorBoundary>
+          {route === 'home' && <HomeScreen />}
+          {route === 'play' && <PlayScreen />}
+          {route === 'dojo' && <DojoScreen />}
+          {route === 'pass' && <PassScreen />}
+          {route === 'shop' && <ShopScreen />}
+          <Overlays />
+        </ErrorBoundary>
       </div>
     </div>
   );
