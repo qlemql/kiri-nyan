@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft, Coins, Gift, Package, RotateCcw, Sparkles } from 'lucide-react';
 import { SamuraiCatPortrait } from '@/components/SamuraiCatPortrait';
 import {
@@ -12,7 +12,10 @@ import {
   isNativeStorePlatform,
   MAX_SHOP_FREE_GOLD_PER_DAY,
 } from '@/services/monetization/adAdapter';
-import { getStoreOffers } from '@/services/monetization/iapAdapter';
+import {
+  getStoreOffers,
+  resolveOfferDisplayPrice,
+} from '@/services/monetization/iapAdapter';
 import { SHOP_FREE_GOLD_REWARD, useKiriStore } from '@/stores/useKiriStore';
 
 type ShopTab = 'all' | 'skins' | 'consumables' | 'iap';
@@ -38,7 +41,17 @@ export const ShopScreen = () => {
     getRemainingLuckyPouchClaims,
     openLuckyPouch,
     runRestorePurchases,
+    iapPrices,
+    iapPricesLoaded,
+    iapBusy,
+    loadStorePrices,
   } = useKiriStore();
+
+  useEffect(() => {
+    if (!iapPricesLoaded) {
+      void loadStorePrices();
+    }
+  }, [iapPricesLoaded, loadStorePrices]);
 
   const [activeTab, setActiveTab] = useState<ShopTab>('all');
   const [lastPouchDrop, setLastPouchDrop] = useState<string | null>(null);
@@ -350,6 +363,8 @@ export const ShopScreen = () => {
                 offer.id === 'climb_pass_vip' ||
                 offer.id === 'master_bundle';
 
+              const display = resolveOfferDisplayPrice(offer, iapPrices, iapPricesLoaded);
+
               return (
                 <div key={offer.id} className={`row-card ${isFeatured ? 'featured' : ''}`}>
                   <div>
@@ -360,25 +375,39 @@ export const ShopScreen = () => {
 
                   <button
                     type="button"
-                    className="small-stamp-btn"
-                    disabled={isOwned}
+                    className={`small-stamp-btn ${!isOwned && !display.purchasable ? 'locked' : ''}`}
+                    disabled={isOwned || !display.purchasable || iapBusy}
                     onClick={() => openOffer(offer.id)}
                   >
-                    {isOwned ? '보유 중' : offer.priceLabel}
+                    {isOwned ? '보유 중' : display.label}
                   </button>
                 </div>
               );
             })}
+            {!isMockStore &&
+              iapPricesLoaded &&
+              offers.some((o) => !iapPrices[o.id]?.available) && (
+                <button
+                  type="button"
+                  className="stamp-btn paper"
+                  disabled={iapBusy}
+                  onClick={() => void loadStorePrices()}
+                >
+                  <RotateCcw size={15} />
+                  <span>스토어 가격 다시 불러오기</span>
+                </button>
+              )}
           </>
         )}
 
         <button
           type="button"
           className="stamp-btn paper"
+          disabled={iapBusy}
           onClick={() => void runRestorePurchases()}
         >
           <RotateCcw size={15} />
-          <span>구매 복원</span>
+          <span>{iapBusy ? '처리 중...' : '구매 복원'}</span>
         </button>
 
         <footer

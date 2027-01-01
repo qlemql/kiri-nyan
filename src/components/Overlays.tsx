@@ -16,6 +16,7 @@ import { RankingModal } from '@/components/RankingModal';
 import { TutorialModal } from '@/components/TutorialModal';
 import { BLADES, CAT_SKINS } from '@/constants/gameData';
 import { isAdMobEnabled } from '@/services/monetization/adAdapter';
+import { resolveOfferDisplayPrice } from '@/services/monetization/iapAdapter';
 import { useKiriStore } from '@/stores/useKiriStore';
 
 export const Overlays = () => {
@@ -28,6 +29,9 @@ export const Overlays = () => {
     openOffer,
     closeOffer,
     confirmOffer,
+    iapPrices,
+    iapPricesLoaded,
+    iapBusy,
     settingsOpen,
     setSettingsOpen,
     setTutorialOpen,
@@ -171,19 +175,42 @@ export const Overlays = () => {
               </div>
             )}
 
-            <div className="stat-box">
-              <span className="stat-box-label">스토어 결제 금액</span>
-              <span className="stat-box-val">{offerModal.priceLabel}</span>
-            </div>
+            {(() => {
+              const display = resolveOfferDisplayPrice(offerModal, iapPrices, iapPricesLoaded);
+              return (
+                <>
+                  <div className="stat-box">
+                    <span className="stat-box-label">스토어 결제 금액</span>
+                    <span className="stat-box-val">{display.label}</span>
+                  </div>
 
-            <button type="button" className="stamp-btn gold" onClick={confirmOffer}>
-              <ShieldCheck size={19} />
-              <span>{offerModal.priceLabel} 구매하기</span>
-            </button>
+                  <button
+                    type="button"
+                    className="stamp-btn gold"
+                    disabled={iapBusy || !display.purchasable}
+                    onClick={() => void confirmOffer()}
+                  >
+                    <ShieldCheck size={19} />
+                    <span>
+                      {iapBusy
+                        ? '결제 진행 중...'
+                        : display.purchasable
+                          ? `${display.label} 구매하기`
+                          : display.label}
+                    </span>
+                  </button>
 
-            <button type="button" className="stamp-btn paper" onClick={closeOffer}>
-              취소
-            </button>
+                  <button
+                    type="button"
+                    className="stamp-btn paper"
+                    disabled={iapBusy}
+                    onClick={closeOffer}
+                  >
+                    취소
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

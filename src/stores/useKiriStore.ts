@@ -32,8 +32,11 @@ import {
 } from '@/services/monetization/adAdapter';
 import {
   executePurchase,
+  fetchLocalizedStorePrices,
   findStoreOffer,
   restorePurchases,
+  syncEntitlementsWithStore,
+  type StorePriceInfo,
 } from '@/services/monetization/iapAdapter';
 import type {
   AchievementDef,
@@ -314,6 +317,9 @@ interface KiriStoreState {
   tutorialOpen: boolean;
   rankingOpen: boolean;
   toast: string | null;
+  iapPrices: Partial<Record<StoreOfferId, StorePriceInfo>>;
+  iapPricesLoaded: boolean;
+  iapBusy: boolean;
 
   goTo: (route: AppRoute) => void;
   setSettingsOpen: (open: boolean) => void;
@@ -385,6 +391,8 @@ interface KiriStoreState {
   closeOffer: () => void;
   confirmOffer: () => Promise<boolean>;
   runRestorePurchases: () => Promise<void>;
+  loadStorePrices: () => Promise<void>;
+  syncStoreEntitlements: () => Promise<void>;
 
   resetForTests: () => void;
 }
@@ -421,6 +429,9 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
   tutorialOpen: false,
   rankingOpen: false,
   toast: null,
+  iapPrices: {},
+  iapPricesLoaded: false,
+  iapBusy: false,
 
   goTo: (route) => set({ route }),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
@@ -1469,74 +1480,35 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     set({ offerModal: found });
   },
 
-  closeOffer: () => set({ offerModal: null }),
-
-  confirmOffer: async () => {
-    const state = get();
-    const { offerModal, save } = state;
-    if (!offerModal) return false;
-
-    const receipt = await executePurchase(offerModal.id);
-    if (!receipt.verified) {
-      set({
-        offerModal: null,
-        toast: receipt.cancelled
-          ? '결제가 취소되었습니다.'
-          : '스토어 상품을 불러오지 못했습니다.',
-      });
-      return false;
-    }
-
-    const nextBlades =
-      offerModal.unlockBlade && !save.ownedBlades.includes(offerModal.unlockBlade)
-        ? [...save.ownedBlades, offerModal.unlockBlade]
-        : save.ownedBlades;
-
-    const currentSkins = save.ownedSkins ?? ['classic'];
-    const nextSkins =
-      offerModal.unlockSkin && !currentSkins.includes(offerModal.unlockSkin)
-        ? [...currentSkins, offerModal.unlockSkin]
-        : currentSkins;
-
-    const isMasterBundle = offerModal.id === 'master_bundle';
-
-    const nextSave: PlayerSave = {
-      ...save,
-      gold: save.gold + (offerModal.gold ?? 0),
-      reviveTickets: (save.reviveTickets ?? 0) + (offerModal.reviveTickets ?? 0),
-      ownedBlades: nextBlades,
-      equippedBlade: offerModal.unlockBlade ?? save.equippedBlade,
-      ownedSkins: nextSkins,
-      equippedSkin: offerModal.unlockSkin ?? save.equippedSkin ?? 'classic',
-      adsRemoved:
-        save.adsRemoved ||
-        Boolean(offerModal.removesAds) ||
-        Boolean(offerModal.grantsDoubleGold) ||
-        isMasterBundle,
-      starterBought: save.starterBought || offerModal.id === 'starter_ronin',
-      passVipActive: save.passVipActive || Boolean(offerModal.unlocksPassVip) || isMasterBundle,
-      masterBundleBought: Boolean(save.masterBundleBought) || isMasterBundle,
-    };
-    persistState(nextSave, extractMeta(state));
-    slashAudio.playSakuraRush();
-    haptics.success();
-    set({
-      save: nextSave,
-      offerModal: null,
-      toast: `${offerModal.name} 구매 완료`,
-    });
-    return true;
+  closeOffer: () => {
+    if (get().iapBusy) return;
+    set({ offerModal: null });
   },
 
-  runRestorePurchases: async () => {
+  loadStorePrices: async () => {
+    const prices = await fetchLocalizedStorePrices();
+    set({ iapPrices: prices, iapPricesLoaded: true });
+  },
+
+  syncStoreEntitlements: async () => {
     const state = get();
     const { save } = state;
-    const res = await restorePurchases({
+    const res = await syncEntitlementsWithStore({
       adsRemoved: save.adsRemoved,
       starterBought: save.starterBought,
       passVipActive: save.passVipActive,
       masterBundleBought: Boolean(save.masterBundleBought),
     });
+
+    if (!res.authoritative) return;
+
+    const changed =
+      save.adsRemoved !== res.entitlements.adsRemoved ||
+      save.starterBought !== res.entitlements.starterBought ||
+      save.passVipActive !== res.entitlements.passVipActive ||
+      Boolean(save.masterBundleBought) !== res.entitlements.masterBundleBought;
+
+    if (!changed) return;
 
     const nextBlades =
       res.entitlements.starterBought && !save.ownedBlades.includes('gold_dragon')
@@ -1553,18 +1525,137 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
       ...save,
       ownedBlades: nextBlades,
       ownedSkins: nextSkins,
-      adsRemoved: save.adsRemoved || res.entitlements.adsRemoved,
-      starterBought: save.starterBought || res.entitlements.starterBought,
-      passVipActive: save.passVipActive || res.entitlements.passVipActive,
-      masterBundleBought:
-        Boolean(save.masterBundleBought) || res.entitlements.masterBundleBought,
+      adsRemoved: res.entitlements.adsRemoved,
+      starterBought: res.entitlements.starterBought,
+      passVipActive: res.entitlements.passVipActive,
+      masterBundleBought: res.entitlements.masterBundleBought,
     };
 
     persistState(nextSave, extractMeta(state));
-    set({
-      save: nextSave,
-      toast: res.message,
-    });
+    set({ save: nextSave });
+  },
+
+  confirmOffer: async () => {
+    const state = get();
+    const { offerModal, iapBusy } = state;
+    if (!offerModal || iapBusy) return false;
+
+    set({ iapBusy: true });
+    try {
+      const receipt = await executePurchase(offerModal.id);
+      if (!receipt.verified) {
+        set({
+          offerModal: null,
+          toast:
+            receipt.errorMessage ??
+            (receipt.cancelled
+              ? '결제가 취소되었습니다.'
+              : '스토어 상품을 불러오지 못했습니다.'),
+        });
+        return false;
+      }
+
+      const latestSave = get().save;
+      const nextBlades =
+        offerModal.unlockBlade && !latestSave.ownedBlades.includes(offerModal.unlockBlade)
+          ? [...latestSave.ownedBlades, offerModal.unlockBlade]
+          : latestSave.ownedBlades;
+
+      const currentSkins = latestSave.ownedSkins ?? ['classic'];
+      const nextSkins =
+        offerModal.unlockSkin && !currentSkins.includes(offerModal.unlockSkin)
+          ? [...currentSkins, offerModal.unlockSkin]
+          : currentSkins;
+
+      const isMasterBundle = offerModal.id === 'master_bundle';
+
+      const nextSave: PlayerSave = {
+        ...latestSave,
+        gold: latestSave.gold + (offerModal.gold ?? 0),
+        reviveTickets: (latestSave.reviveTickets ?? 0) + (offerModal.reviveTickets ?? 0),
+        ownedBlades: nextBlades,
+        equippedBlade: offerModal.unlockBlade ?? latestSave.equippedBlade,
+        ownedSkins: nextSkins,
+        equippedSkin: offerModal.unlockSkin ?? latestSave.equippedSkin ?? 'classic',
+        adsRemoved:
+          latestSave.adsRemoved ||
+          Boolean(offerModal.removesAds) ||
+          Boolean(offerModal.grantsDoubleGold) ||
+          isMasterBundle,
+        starterBought: latestSave.starterBought || offerModal.id === 'starter_ronin',
+        passVipActive:
+          latestSave.passVipActive || Boolean(offerModal.unlocksPassVip) || isMasterBundle,
+        masterBundleBought: Boolean(latestSave.masterBundleBought) || isMasterBundle,
+      };
+      persistState(nextSave, extractMeta(get()));
+      slashAudio.playSakuraRush();
+      haptics.success();
+      set({
+        save: nextSave,
+        offerModal: null,
+        toast: `${offerModal.name} 구매 완료`,
+      });
+      return true;
+    } finally {
+      set({ iapBusy: false });
+    }
+  },
+
+  runRestorePurchases: async () => {
+    const state = get();
+    if (state.iapBusy) return;
+    const { save } = state;
+
+    set({ iapBusy: true });
+    try {
+      const res = await restorePurchases({
+        adsRemoved: save.adsRemoved,
+        starterBought: save.starterBought,
+        passVipActive: save.passVipActive,
+        masterBundleBought: Boolean(save.masterBundleBought),
+      });
+
+      const latestSave = get().save;
+      const nextBlades =
+        res.entitlements.starterBought && !latestSave.ownedBlades.includes('gold_dragon')
+          ? [...latestSave.ownedBlades, 'gold_dragon' as BladeId]
+          : latestSave.ownedBlades;
+
+      const currentSkins = latestSave.ownedSkins ?? ['classic'];
+      const nextSkins =
+        res.entitlements.masterBundleBought && !currentSkins.includes('shadow')
+          ? [...currentSkins, 'shadow' as CatSkinId]
+          : currentSkins;
+
+      const nextSave: PlayerSave = res.authoritative
+        ? {
+            ...latestSave,
+            ownedBlades: nextBlades,
+            ownedSkins: nextSkins,
+            adsRemoved: res.entitlements.adsRemoved,
+            starterBought: res.entitlements.starterBought,
+            passVipActive: res.entitlements.passVipActive,
+            masterBundleBought: res.entitlements.masterBundleBought,
+          }
+        : {
+            ...latestSave,
+            ownedBlades: nextBlades,
+            ownedSkins: nextSkins,
+            adsRemoved: latestSave.adsRemoved || res.entitlements.adsRemoved,
+            starterBought: latestSave.starterBought || res.entitlements.starterBought,
+            passVipActive: latestSave.passVipActive || res.entitlements.passVipActive,
+            masterBundleBought:
+              Boolean(latestSave.masterBundleBought) || res.entitlements.masterBundleBought,
+          };
+
+      persistState(nextSave, extractMeta(get()));
+      set({
+        save: nextSave,
+        toast: res.message,
+      });
+    } finally {
+      set({ iapBusy: false });
+    }
   },
 
   resetForTests: () => {
@@ -1593,6 +1684,9 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
       settingsOpen: false,
       tutorialOpen: false,
       rankingOpen: false,
+      iapPrices: {},
+      iapPricesLoaded: false,
+      iapBusy: false,
     });
   },
 }));

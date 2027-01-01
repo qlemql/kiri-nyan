@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Overlays } from '@/components/Overlays';
 import { DojoScreen } from '@/screens/DojoScreen';
@@ -9,6 +10,21 @@ import { useKiriStore } from '@/stores/useKiriStore';
 
 export const App = () => {
   const route = useKiriStore((s) => s.route);
+  const loadStorePrices = useKiriStore((s) => s.loadStorePrices);
+  const syncStoreEntitlements = useKiriStore((s) => s.syncStoreEntitlements);
+
+  useEffect(() => {
+    void loadStorePrices();
+    void syncStoreEntitlements();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncStoreEntitlements();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
+  }, [loadStorePrices, syncStoreEntitlements]);
 
   return (
     <div className="app-frame">
