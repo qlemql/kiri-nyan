@@ -5,7 +5,7 @@ import {
   drawStylizedYokaiTarget,
   makePreviewTargetEntity,
 } from '@/engine/stylizedCharacterArt';
-import { onTargetSpriteReady } from '@/engine/spriteAtlas';
+import { onHeroSpriteReady, onTargetSpriteReady } from '@/engine/spriteAtlas';
 import type { BladeId, CatSkinId, TargetKind } from '@/types';
 
 interface SamuraiCatPortraitProps {
@@ -71,7 +71,7 @@ export const SamuraiCatPortrait = ({
 
     if (!animated) {
       renderFrame(1.2);
-      return;
+      return onHeroSpriteReady(skinId, () => renderFrame(1.2));
     }
 
     const tick = (now: number) => {

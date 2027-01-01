@@ -1,5 +1,5 @@
 import type { BladeDef, CatSkinId, TargetEntity, TargetKind } from '@/types';
-import { getTargetSprite } from '@/engine/spriteAtlas';
+import { getHeroSprite, getTargetSprite } from '@/engine/spriteAtlas';
 import type { HeroAnimState } from '@/engine/inkArtRenderer';
 
 const INK_LINE = '#1C1917';
@@ -155,6 +155,85 @@ export function drawStylizedSamuraiCat(
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+
+  const heroSprite = getHeroSprite(skinId);
+  if (heroSprite) {
+    const spriteSize = 58;
+    ctx.drawImage(heroSprite, -spriteSize / 2, -spriteSize / 2 + 1, spriteSize, spriteSize);
+
+    // 일섬 발도 참격 시 장착 명검 도신 + 부채꼴 검풍 오버레이
+    if (isSlashing) {
+      const swingEase = 1 - Math.pow(1 - slashProgress, 2.2);
+      const startSwing = slashSwingDir * -1.35;
+      const swingAngle = slashSwingDir * (-1.35 + swingEase * 2.85);
+      const trailLagAngle =
+        slashSwingDir * (-1.35 + Math.max(0, swingEase - 0.42) * 2.85);
+
+      ctx.save();
+      ctx.translate(6, 9);
+
+      const smearFade = Math.max(0, 1 - slashProgress * 0.85);
+      if (smearFade > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = smearFade * 0.36;
+        ctx.fillStyle = blade.trailPrimary;
+        ctx.beginPath();
+        ctx.moveTo(4, 0);
+        ctx.arc(0, 0, 38, trailLagAngle, swingAngle, slashSwingDir < 0);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.globalAlpha = smearFade * 0.58;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(
+          0,
+          0,
+          37.5,
+          startSwing * 0.35 + trailLagAngle * 0.65,
+          swingAngle,
+          slashSwingDir < 0,
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.rotate(swingAngle);
+      ctx.fillStyle = '#F8FAFC';
+      ctx.strokeStyle = INK_LINE;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(4, -2.2);
+      ctx.quadraticCurveTo(23, -3.9, 38, -0.5);
+      ctx.quadraticCurveTo(23, 1.5, 4, 1.6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.strokeStyle = blade.trailPrimary;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(6, -0.4);
+      ctx.quadraticCurveTo(22, -1.7, 35, -0.4);
+      ctx.stroke();
+      ctx.restore();
+    } else if (isCrouched) {
+      // 발도 조준 시 검자루 섬광
+      const glint = 0.55 + 0.45 * Math.sin(timeSec * 18);
+      ctx.strokeStyle = `rgba(255, 255, 255, ${glint})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-2, 12);
+      ctx.lineTo(10, 12);
+      ctx.moveTo(4, 6);
+      ctx.lineTo(4, 18);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return;
+  }
 
   // 1. 꼬리 (상태별 역동적 S자 파동)
   const tailWave = Math.sin(timeSec * (isSlashing || isRush ? 16 : 6.5));
