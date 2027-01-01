@@ -48,6 +48,30 @@ describe('Hardcore Level Design, Progression Coupling & Economy Balance', () => 
     expect(getAltitudeGoldMultiplier(1200)).toBe(2.25);
   });
 
+  it('keeps the 0-120m first-run curve approachable for un-upgraded Lv.0 players', () => {
+    const starter = new KiriSlashEngine(
+      {
+        blade: BLADES.sakura,
+        slashWidthBonus: 0,
+        focusDurationSec: 2.4,
+        goldBonusPct: 0,
+      },
+      { onHud: () => {}, onGameOver: () => {} },
+    );
+
+    const at0 = starter.getDifficultyMetrics(0);
+    const at120 = starter.getDifficultyMetrics(120);
+    const at500 = starter.getDifficultyMetrics(500);
+
+    // Gentle mist pressure & generous slow-mo window on Run 1 (0-120m)
+    expect(at0.mistSpeed).toBeLessThanOrEqual(28);
+    expect(at120.mistSpeed).toBeLessThanOrEqual(70);
+    expect(at0.slowMoTimeScale).toBeLessThanOrEqual(0.14);
+    expect(at120.effectiveFocusSec).toBeGreaterThanOrEqual(2.0);
+    // Endgame 500m ramp remains unchanged
+    expect(at500.mistSpeed).toBe(268);
+  });
+
   it('couples Dojo Focus Time and Blade Range upgrades to high-altitude survival windows', () => {
     const starter = new KiriSlashEngine(
       {

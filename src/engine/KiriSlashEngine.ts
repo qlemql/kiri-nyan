@@ -180,7 +180,7 @@ export class KiriSlashEngine {
     this.worldH = cfg.worldHeight ?? WORLD_H;
     this.playerY = this.worldH - 130;
     this.startY = this.worldH - 130;
-    this.mistY = this.worldH + 55;
+    this.mistY = this.worldH + 90;
     this.highestSpawnedY = this.worldH - 180;
     this.aimWorldY = this.worldH - 280;
     this.shieldActive = Boolean(cfg.hasShield);
@@ -293,6 +293,31 @@ export class KiriSlashEngine {
 
   getTargets = (): readonly TargetEntity[] => this.targets;
 
+  private getBaseMistSpeed = (altitudeMeters: number): number => {
+    if (altitudeMeters <= 120) {
+      // 초반 0~120m: 첫판 무강화 유저가 조준·연쇄 리듬을 익힐 수 있도록 완만한 안개 상승
+      return 24 + altitudeMeters * 0.35;
+    }
+    if (altitudeMeters <= 500) {
+      return 66 + ((altitudeMeters - 120) * 202) / 380;
+    }
+    return 268 + (altitudeMeters - 500) * 0.22;
+  };
+
+  private getFocusDrainMult = (altitudeMeters: number): number => {
+    if (altitudeMeters <= 120) {
+      return 1 + altitudeMeters * 0.0012;
+    }
+    return 1.144 + (altitudeMeters - 120) * 0.00375;
+  };
+
+  private getSlowMoTimeScale = (altitudeMeters: number): number => {
+    if (altitudeMeters < 120) {
+      return 0.12 + (altitudeMeters / 120) * 0.0856;
+    }
+    return 0.16 + Math.min(0.42, altitudeMeters * 0.00038);
+  };
+
   getDifficultyMetrics = (
     altitudeMeters: number = this.heightMeters,
   ): {
@@ -305,13 +330,10 @@ export class KiriSlashEngine {
     hazardPayMult: number;
     dashRange: number;
   } => {
-    const focusDrainMult = 1 + Math.max(0, altitudeMeters - 50) * 0.0036;
+    const focusDrainMult = this.getFocusDrainMult(altitudeMeters);
     const effectiveFocusSec = this.cfg.focusDurationSec / focusDrainMult;
-    const slowMoTimeScale = 0.16 + Math.min(0.42, altitudeMeters * 0.00038);
-    const mistSpeed =
-      altitudeMeters <= 500
-        ? 48 + altitudeMeters * 0.44
-        : 268 + (altitudeMeters - 500) * 0.22;
+    const slowMoTimeScale = this.getSlowMoTimeScale(altitudeMeters);
+    const mistSpeed = this.getBaseMistSpeed(altitudeMeters);
     const gapScale = 1 + Math.min(0.38, Math.max(0, altitudeMeters - 90) * 0.00036);
     const enemyPatrolSpeed = 54 + Math.min(160, altitudeMeters * 0.16);
     const hazardPayMult = getAltitudeGoldMultiplier(altitudeMeters);
@@ -401,6 +423,9 @@ export class KiriSlashEngine {
     Math.round(this.ascentMomentum * 26 + Math.min(26, this.combo * 2.2));
 
   private getSlashHitPadding = (): number => 26 + this.cfg.slashWidthBonus;
+
+  private getEarlyHitAssist = (): number =>
+    this.heightMeters < 140 ? Math.round((1 - this.heightMeters / 140) * 5) : 0;
 
   private getGoldMultiplier = (): number =>
     1 + (this.cfg.goldBonusPct + this.cfg.blade.bonusGoldPct) / 100;
@@ -541,7 +566,9 @@ export class KiriSlashEngine {
         continue;
       }
 
-      if (d <= target.radius + hitPad) {
+      const targetHitPad =
+        target.kind === 'shielded' ? hitPad : hitPad + this.getEarlyHitAssist();
+      if (d <= target.radius + targetHitPad) {
         if (target.kind === 'phantom' && target.isPhasedOut && this.rushTimer <= 0) {
           this.spawnCallout(target.x, target.y - 22, '은신', '#6366F1', 0.95);
           continue;
@@ -1152,13 +1179,13 @@ export class KiriSlashEngine {
       return;
     }
 
-    // 불릿타임 배율 계산 (고고도일수록 집중 소모가 지속 증가해 도장 '집중 시간' 수련이 필수 스펙이 됨!)
+    // 불릿타임 배율 계산 (초반 0~120m는 여유로운 조준, 고고도일수록 집중 소모가 지속 증가해 도장 수련이 필수 스펙이 됨!)
     let timeScale = 1;
     if (this.isAiming && this.started) {
-      const focusDrainMult = 1 + Math.max(0, this.heightMeters - 50) * 0.0036;
+      const focusDrainMult = this.getFocusDrainMult(this.heightMeters);
       this.slowMoRemaining -= dt * focusDrainMult;
       if (this.slowMoRemaining > 0) {
-        timeScale = 0.16 + Math.min(0.42, this.heightMeters * 0.00038);
+        timeScale = this.getSlowMoTimeScale(this.heightMeters);
       } else {
         // 슬로우모션 시간 종료 시 자동 발사
         this.releaseSlash();
@@ -1242,7 +1269,10 @@ export class KiriSlashEngine {
         }
       }
 
-      const gravScale = this.playerVy > 0 ? 1.18 : 1.05;
+      // 초반(0~220m)에는 낙하 체공 시간을 부드럽게 보정해 첫판 유저도 안정적으로 조준 가능
+      const altGravT = Math.min(1, this.heightMeters / 220);
+      const gravScale =
+        this.playerVy > 0 ? 0.86 + altGravT * 0.32 : 0.92 + altGravT * 0.13;
       this.playerVy += GRAVITY * gravScale * simDt;
       this.playerVy = Math.min(this.playerVy, 640);
       this.playerX += this.playerVx * simDt;
@@ -1266,16 +1296,13 @@ export class KiriSlashEngine {
           t.y >= this.cameraY - 40 &&
           t.y <= this.cameraY + this.worldH + 40,
       );
-      const baseMistSpeed =
-        this.heightMeters <= 500
-          ? 48 + this.heightMeters * 0.44
-          : 268 + (this.heightMeters - 500) * 0.22;
+      const baseMistSpeed = this.getBaseMistSpeed(this.heightMeters);
       const bossMistFactor =
         this.heightMeters >= 800 ? 0.78 : this.heightMeters >= 400 ? 0.66 : 0.55;
       const mistSpeed = bossOnScreen ? baseMistSpeed * bossMistFactor : baseMistSpeed;
       this.mistY -= mistSpeed * simDt;
-      // 고도가 오를수록 안개가 화면 하단에 바짝 붙어 실수 허용치를 줄임
-      const lagPad = Math.max(8, 50 - this.heightMeters * 0.085);
+      // 초반에는 하단 여유를 넉넉히(86px) 두고, 고도가 오를수록 바짝 붙어 실수 허용치를 줄임
+      const lagPad = Math.max(8, 86 - this.heightMeters * 0.14);
       const maxMistLag = this.cameraY + this.worldH + lagPad;
       if (this.mistY > maxMistLag) {
         this.mistY = maxMistLag;
@@ -1472,7 +1499,10 @@ export class KiriSlashEngine {
           const dx = this.playerX - t.x;
           const dy = this.playerY - t.y;
           const dist = Math.hypot(dx, dy) || 1;
-          const arrowSpeed = 210 + Math.min(185, this.heightMeters * 0.26);
+          const arrowSpeed =
+            this.heightMeters < 180
+              ? 155 + Math.max(0, this.heightMeters - 80) * 1.01
+              : 210 + Math.min(185, this.heightMeters * 0.26);
           this.projectiles.push({
             id: this.nextId++,
             x: t.x,
@@ -1724,11 +1754,11 @@ export class KiriSlashEngine {
                 ];
       } else {
         pool =
-          altitude < 40
+          altitude < 60
             ? ['diagonal_chain', 'sakura_staircase', 'bomb_cluster', 'diagonal_chain']
-            : altitude < 70
+            : altitude < 95
               ? ['diagonal_chain', 'treasure_vault', 'bomb_cluster', 'sakura_staircase']
-              : altitude < 120
+              : altitude < 130
                 ? [
                     'diagonal_chain',
                     'archer_snipe',
@@ -1856,7 +1886,7 @@ export class KiriSlashEngine {
         const rightX = WORLD_W - 96 - Math.random() * 24;
         const baseY = this.highestSpawnedY - Math.round(80 * gap);
         const stepY = Math.round(74 * gap);
-        const stepMove = altitude >= 60 ? (flip ? -highSpeed * 0.75 : highSpeed * 0.75) : 0;
+        const stepMove = altitude >= 95 ? (flip ? -highSpeed * 0.75 : highSpeed * 0.75) : 0;
 
         this.pushFormationTarget('lantern', flip ? rightX : leftX, baseY);
         this.pushFormationTarget('lantern', flip ? leftX : rightX, baseY - stepY, {
@@ -1873,7 +1903,7 @@ export class KiriSlashEngine {
         // 위험·보상 보물고: 고도가 높을수록 가시 통로가 좁아지고 순찰 가시 추가!
         const cx = WORLD_W / 2 + (Math.random() - 0.5) * 40;
         const baseY = this.highestSpawnedY - Math.round(92 * gap);
-        const spikeGap = Math.max(62, 92 - Math.min(30, altitude * 0.085));
+        const spikeGap = Math.max(62, 100 - Math.min(38, altitude * 0.095));
         const spikeMove = altitude >= 160 ? highSpeed * 0.7 : 0;
 
         this.pushFormationTarget('gold', cx, baseY);
@@ -1889,7 +1919,7 @@ export class KiriSlashEngine {
         this.pushFormationTarget('spike', cx - spikeGap, baseY - Math.round(34 * gap), {
           vx: spikeMove,
         });
-        if (altitude >= 85) {
+        if (altitude >= 115) {
           this.pushFormationTarget('spike', cx + spikeGap, baseY - Math.round(34 * gap), {
             vx: -spikeMove,
           });
@@ -1937,7 +1967,7 @@ export class KiriSlashEngine {
         this.pushFormationTarget('lantern', WORLD_W / 2, baseY - Math.round(58 * gap));
         this.pushFormationTarget('archer', archerX, baseY - Math.round(108 * gap), {
           vx: altitude >= 140 ? (onRight ? -highSpeed * 0.68 : highSpeed * 0.68) : 0,
-          fireTimer: 1.25 + Math.random() * 0.45,
+          fireTimer: (altitude < 150 ? 1.95 : 1.25) + Math.random() * 0.45,
         });
         if (altitude >= 200) {
           this.pushFormationTarget('archer', WORLD_W - archerX, baseY - Math.round(136 * gap), {
