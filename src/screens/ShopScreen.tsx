@@ -395,7 +395,7 @@ export const ShopScreen = () => {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '12px' }}>
             <a
-              href="https://kirinyan.app/privacy"
+              href="https://qlemql.github.io/kiri-nyan/privacy.html"
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: 'var(--ink-mid)', fontWeight: 700, textDecoration: 'underline' }}
@@ -404,7 +404,7 @@ export const ShopScreen = () => {
             </a>
             <span style={{ color: 'var(--border-paper)' }}>·</span>
             <a
-              href="https://kirinyan.app/terms"
+              href="https://qlemql.github.io/kiri-nyan/terms.html"
               target="_blank"
               rel="noopener noreferrer"
               style={{ color: 'var(--ink-mid)', fontWeight: 700, textDecoration: 'underline' }}

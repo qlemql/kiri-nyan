@@ -34,7 +34,6 @@ export const Overlays = () => {
     toggleSound,
     toggleBgm,
     toggleHaptics,
-    showToast,
     toast,
     clearToast,
   } = useKiriStore();
@@ -254,23 +253,19 @@ export const Overlays = () => {
               <span>v1.0.0</span>
               <span aria-hidden="true">·</span>
               <a
-                href="#privacy"
+                href="https://qlemql.github.io/kiri-nyan/privacy.html"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="settings-link"
-                onClick={(e) => {
-                  e.preventDefault();
-                  showToast('개인정보는 기기 내에만 안전하게 저장됩니다.');
-                }}
               >
                 개인정보처리방침
               </a>
               <span aria-hidden="true">·</span>
               <a
-                href="#terms"
+                href="https://qlemql.github.io/kiri-nyan/terms.html"
+                target="_blank"
+                rel="noopener noreferrer"
                 className="settings-link"
-                onClick={(e) => {
-                  e.preventDefault();
-                  showToast('일섬! 벚꽃 냥 이용약관 (v1.0.0)');
-                }}
               >
                 이용약관
               </a>

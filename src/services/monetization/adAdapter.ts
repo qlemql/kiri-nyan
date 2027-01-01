@@ -1,4 +1,9 @@
-import { AdMob } from '@capacitor-community/admob';
+import {
+  AdMob,
+  AdmobConsentStatus,
+  BannerAdPosition,
+  BannerAdSize,
+} from '@capacitor-community/admob';
 import { Capacitor } from '@capacitor/core';
 
 export type AdPlatform = 'ios' | 'android' | 'web';
@@ -18,6 +23,8 @@ export interface AdUnitGroup {
   readonly banner: string;
 }
 
+export const GOOGLE_TEST_PUBLISHER_PREFIX = 'ca-app-pub-3940256099942544/';
+
 const envStr = (key: string, fallback: string): string => {
   const val = (import.meta.env as Record<string, unknown>)[key];
   return typeof val === 'string' && val.trim().length > 0 ? val.trim() : fallback;
@@ -25,16 +32,14 @@ const envStr = (key: string, fallback: string): string => {
 
 /**
  * AdMob 광고 활성화 플래그.
- * - 기본값 `false`: AdMob 미연동 선출시(무광고 · IAP 중심 수익화) 모드.
- * - 추후 AdMob 승인 및 실제 단위 ID 세팅 후 `.env`에 `VITE_ADMOB_ENABLED=true`를 넣으면
- *   전면/보상형 광고와 ATT 권한 요청이 즉시 활성화됩니다.
+ * - `.env`에 `VITE_ADMOB_ENABLED=true`를 설정하면 전면/보상형/배너 광고와 ATT·UMP 동의가 활성화됩니다.
  */
 export const isAdMobEnabled = (): boolean => {
   const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_ENABLED;
   return raw === 'true' || raw === true;
 };
 
-const isAdMobTestMode = (): boolean => {
+export const isAdMobTestMode = (): boolean => {
   const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_TEST_MODE;
   if (raw === 'false' || raw === false) return false;
   return true;
@@ -43,7 +48,7 @@ const isAdMobTestMode = (): boolean => {
 /**
  * Google AdMob 광고 단위 ID (`.env` 미설정 시 Google 공식 테스트 ID 사용).
  * - iOS 앱 ID: `ios/App/App/Info.plist` (`GADApplicationIdentifier`)
- * - Android 앱 ID: `AndroidManifest.xml` (`com.google.android.gms.ads.APPLICATION_ID`)
+ * - Android 앱 ID: `android/app/src/main/AndroidManifest.xml` (`com.google.android.gms.ads.APPLICATION_ID`)
  */
 export const ADMOB_IDS: Record<'ios' | 'android', AdUnitGroup> = {
   ios: {
@@ -77,9 +82,28 @@ export const ADMOB_IDS: Record<'ios' | 'android', AdUnitGroup> = {
 } as const;
 
 /**
+ * 프로덕션 출시 전 테스트 광고 ID 잔존 여부를 점검합니다.
+ * (`VITE_ADMOB_ENABLED=true && VITE_ADMOB_TEST_MODE=false` 환경에서 테스트 ID 사용 방지)
+ */
+export const findRemainingTestAdUnitIds = (
+  ids: Record<'ios' | 'android', AdUnitGroup> = ADMOB_IDS,
+): string[] => {
+  const hits: string[] = [];
+  for (const platform of ['ios', 'android'] as const) {
+    for (const format of ['rewarded', 'interstitial', 'banner'] as const) {
+      const unitId = ids[platform][format];
+      if (unitId.startsWith(GOOGLE_TEST_PUBLISHER_PREFIX)) {
+        hits.push(`${platform}.${format}`);
+      }
+    }
+  }
+  return hits;
+};
+
+/**
  * 전면 광고 노출 정책 상수.
  * 첫 2판은 온보딩 보호 구간으로 전면 광고를 노출하지 않으며,
- * 이후 3판 주기로 1회 노출합니다.
+ * 이후 3판 주기로 1회(최소 90초 쿨다운) 노출합니다.
  */
 export const INTERSTITIAL_COOLDOWN_MS = 90_000;
 export const MAX_SHOP_FREE_GOLD_PER_DAY = 3;
@@ -105,11 +129,17 @@ export interface InterstitialCheckParams extends InterstitialCheckOptions {
 export interface AdShowResult {
   shown: boolean;
   rewarded: boolean;
+  busy?: boolean;
+  offline?: boolean;
   platform: AdPlatform;
   adUnitId: string | null;
 }
 
 let adMobInitialized = false;
+let rewardedPreloaded = false;
+let interstitialPreloaded = false;
+let adInFlight = false;
+let bannerVisible = false;
 
 /**
  * 현재 실행 환경이 네이티브 앱 스토어(iOS / Android)인지 판별합니다.
@@ -142,7 +172,52 @@ export const getAdUnitId = (format: AdFormat): string | null => {
 };
 
 /**
- * 네이티브 앱 부팅 시 ATT 권한(iOS) 요청 및 AdMob SDK 초기화를 수행합니다.
+ * 보상형 광고를 백그라운드에서 사전 로드합니다 (클릭 시 대기 시간 최소화).
+ */
+export const preloadRewardedAd = async (): Promise<boolean> => {
+  if (!isAdMobEnabled() || !isNativeStorePlatform() || !adMobInitialized) return false;
+  if (rewardedPreloaded) return true;
+  const adUnitId = getAdUnitId('rewarded');
+  if (!adUnitId) return false;
+  try {
+    await AdMob.prepareRewardVideoAd({
+      adId: adUnitId,
+      isTesting: isAdMobTestMode(),
+    });
+    rewardedPreloaded = true;
+    return true;
+  } catch {
+    rewardedPreloaded = false;
+    return false;
+  }
+};
+
+/**
+ * 전면 광고를 백그라운드에서 사전 로드합니다.
+ */
+export const preloadInterstitialAd = async (): Promise<boolean> => {
+  if (!isAdMobEnabled() || !isNativeStorePlatform() || !adMobInitialized) return false;
+  if (interstitialPreloaded) return true;
+  const adUnitId = getAdUnitId('interstitial');
+  if (!adUnitId) return false;
+  try {
+    await AdMob.prepareInterstitial({
+      adId: adUnitId,
+      isTesting: isAdMobTestMode(),
+    });
+    interstitialPreloaded = true;
+    return true;
+  } catch {
+    interstitialPreloaded = false;
+    return false;
+  }
+};
+
+/**
+ * 네이티브 앱 부팅 시:
+ * 1) iOS ATT 추적 권한 요청
+ * 2) Google UMP (EEA/UK GDPR) 동의 폼 처리
+ * 3) AdMob SDK 초기화 및 보상형/전면 광고 백그라운드 사전 로드
  */
 export const initAdMob = async (): Promise<boolean> => {
   if (!isAdMobEnabled()) return false;
@@ -157,10 +232,26 @@ export const initAdMob = async (): Promise<boolean> => {
         // ATT 거부 또는 시뮬레이터 환경에서도 비맞춤형 광고 초기화 진행
       }
     }
+
+    try {
+      const consentInfo = await AdMob.requestConsentInfo({});
+      if (
+        consentInfo.isConsentFormAvailable &&
+        consentInfo.status === AdmobConsentStatus.REQUIRED
+      ) {
+        await AdMob.showConsentForm();
+      }
+    } catch {
+      // UMP 미설정/오프라인 환경에서도 SDK 초기화는 안전하게 계속 진행
+    }
+
     await AdMob.initialize({
       initializeForTesting: isAdMobTestMode(),
     });
     adMobInitialized = true;
+
+    void preloadRewardedAd();
+    void preloadInterstitialAd();
     return true;
   } catch {
     adMobInitialized = false;
@@ -169,26 +260,50 @@ export const initAdMob = async (): Promise<boolean> => {
 };
 
 /**
- * 네이티브 보상형 광고를 로드하고 재생합니다.
+ * GDPR / 개인정보 광고 동의 옵션 창을 다시 엽니다 (상점/설정 진입용).
+ */
+export const openAdPrivacyOptions = async (): Promise<boolean> => {
+  if (!isAdMobEnabled() || !isNativeStorePlatform()) return false;
+  try {
+    await AdMob.showPrivacyOptionsForm();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * 네이티브 보상형 광고를 재생합니다 (사전 로드 활용 + 중복 연타 방지 락).
  */
 export const showNativeRewardedAd = async (
   _placement: RewardedPlacement,
 ): Promise<AdShowResult> => {
   const platform = getAdPlatform();
   const adUnitId = getAdUnitId('rewarded');
-  if (platform === 'web' || !adUnitId) {
+  if (!isAdMobEnabled() || platform === 'web' || !adUnitId) {
     return { shown: false, rewarded: false, platform, adUnitId: null };
   }
+  if (adInFlight) {
+    return { shown: false, rewarded: false, busy: true, platform, adUnitId };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { shown: false, rewarded: false, offline: true, platform, adUnitId };
+  }
 
+  adInFlight = true;
   try {
     if (!adMobInitialized) {
       await initAdMob();
     }
-    await AdMob.prepareRewardVideoAd({
-      adId: adUnitId,
-      isTesting: isAdMobTestMode(),
-    });
+    if (!rewardedPreloaded) {
+      await AdMob.prepareRewardVideoAd({
+        adId: adUnitId,
+        isTesting: isAdMobTestMode(),
+      });
+    }
+    rewardedPreloaded = false;
     const reward = await AdMob.showRewardVideoAd();
+    void preloadRewardedAd();
     return {
       shown: true,
       rewarded: Boolean(reward),
@@ -196,32 +311,88 @@ export const showNativeRewardedAd = async (
       adUnitId,
     };
   } catch {
+    rewardedPreloaded = false;
+    void preloadRewardedAd();
     return { shown: false, rewarded: false, platform, adUnitId };
+  } finally {
+    adInFlight = false;
   }
 };
 
 /**
- * 네이티브 전면 광고를 로드하고 재생합니다.
+ * 네이티브 전면 광고를 재생합니다 (사전 로드 활용 + 중복 연타 방지 락).
  */
 export const showNativeInterstitialAd = async (): Promise<AdShowResult> => {
   const platform = getAdPlatform();
   const adUnitId = getAdUnitId('interstitial');
-  if (platform === 'web' || !adUnitId) {
+  if (!isAdMobEnabled() || platform === 'web' || !adUnitId) {
     return { shown: false, rewarded: false, platform, adUnitId: null };
   }
+  if (adInFlight) {
+    return { shown: false, rewarded: false, busy: true, platform, adUnitId };
+  }
 
+  adInFlight = true;
   try {
     if (!adMobInitialized) {
       await initAdMob();
     }
-    await AdMob.prepareInterstitial({
-      adId: adUnitId,
-      isTesting: isAdMobTestMode(),
-    });
+    if (!interstitialPreloaded) {
+      await AdMob.prepareInterstitial({
+        adId: adUnitId,
+        isTesting: isAdMobTestMode(),
+      });
+    }
+    interstitialPreloaded = false;
     await AdMob.showInterstitial();
+    void preloadInterstitialAd();
     return { shown: true, rewarded: false, platform, adUnitId };
   } catch {
+    interstitialPreloaded = false;
+    void preloadInterstitialAd();
     return { shown: false, rewarded: false, platform, adUnitId };
+  } finally {
+    adInFlight = false;
+  }
+};
+
+/**
+ * 하단 적응형 배너 광고를 표시합니다 (`adsRemoved === true`이면 표시하지 않음).
+ */
+export const showNativeBannerAd = async (adsRemoved: boolean): Promise<boolean> => {
+  if (adsRemoved || !isAdMobEnabled() || !isNativeStorePlatform()) return false;
+  if (bannerVisible) return true;
+  const adUnitId = getAdUnitId('banner');
+  if (!adUnitId) return false;
+  try {
+    if (!adMobInitialized) {
+      await initAdMob();
+    }
+    await AdMob.showBanner({
+      adId: adUnitId,
+      adSize: BannerAdSize.ADAPTIVE_BANNER,
+      position: BannerAdPosition.BOTTOM_CENTER,
+      margin: 0,
+      isTesting: isAdMobTestMode(),
+    });
+    bannerVisible = true;
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * 하단 배너 광고를 숨기고 제거합니다 (게임 플레이 중 또는 광고 제거 구매 직후 호출).
+ */
+export const hideNativeBannerAd = async (): Promise<void> => {
+  if (!bannerVisible || !isNativeStorePlatform()) return;
+  try {
+    await AdMob.removeBanner();
+  } catch {
+    // 배너 미표시 상태 무시
+  } finally {
+    bannerVisible = false;
   }
 };
 

@@ -9,3 +9,6 @@ coverage/
 *.apk
 *.apk.zip
 *.ipa
+android/keystore.properties
+*.jks
+*.keystore

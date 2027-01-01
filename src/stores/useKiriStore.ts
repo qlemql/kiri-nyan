@@ -1395,6 +1395,14 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
           return;
         }
 
+        if (res.busy) {
+          return;
+        }
+        if (res.offline) {
+          set({ toast: '인터넷 연결을 확인한 뒤 다시 시도해 주세요.' });
+          return;
+        }
+
         if (res.rewarded) {
           set({ watchedRewardedThisRun: true });
           onDone();
