@@ -42,6 +42,7 @@ import {
   getHeightBucket,
   setAnalyticsUserProperties,
   trackAdEvent,
+  trackEvent,
   trackIapFailure,
   trackIapOfferView,
   trackIapPurchase,
@@ -1064,6 +1065,11 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     persistState(nextSave, extractMeta(state));
     slashAudio.playSakuraRush();
     haptics.success();
+    trackEvent('daily_checkin_claim', {
+      streak: nextSave.dailyStreak,
+      doubled: doubleReward,
+      gold_reward: finalReward,
+    });
     set({
       save: nextSave,
       toast: doubleReward
@@ -1116,6 +1122,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
       persistState(nextSave, extractMeta(state));
       slashAudio.playSakuraRush();
       haptics.success();
+      trackEvent('pass_tier_claim', { tier, track: 'free', gold_reward: def.freeGold });
       set({ save: nextSave, toast: `패스 무료 보상 +${def.freeGold}냥` });
       return true;
     }
@@ -1134,6 +1141,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     persistState(nextSave, extractMeta(state));
     slashAudio.playSakuraRush();
     haptics.success();
+    trackEvent('pass_tier_claim', { tier, track: 'vip', gold_reward: def.vipGold });
     set({ save: nextSave, toast: `VIP 패스 보상 +${def.vipGold.toLocaleString()}냥` });
     return true;
   },
@@ -1503,6 +1511,11 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
   completeRewardAd: () => {
     const state = get();
     const { adCallback, adOverlay } = state;
+    trackAdEvent(
+      'completed',
+      adOverlay.isInterstitial ? 'interstitial' : 'rewarded',
+      adOverlay.placement ?? 'between_runs',
+    );
     if (adOverlay.isInterstitial) {
       get().markInterstitialShown();
     } else {
@@ -1516,6 +1529,13 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
   },
 
   cancelRewardAd: () => {
+    const { adOverlay } = get();
+    trackAdEvent(
+      'failed',
+      adOverlay.isInterstitial ? 'interstitial' : 'rewarded',
+      adOverlay.placement ?? 'between_runs',
+      'cancelled',
+    );
     set({
       adOverlay: { open: false, title: '', desc: '', isInterstitial: false },
       adCallback: null,

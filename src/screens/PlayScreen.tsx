@@ -37,7 +37,7 @@ import {
 } from '@/constants/gameData';
 import { getAltitudeZone } from '@/engine/inkArtRenderer';
 import { KiriSlashEngine } from '@/engine/KiriSlashEngine';
-import { trackRunStart } from '@/services/analytics/analytics';
+import { trackReviveUsed, trackRunStart } from '@/services/analytics/analytics';
 import { slashAudio } from '@/services/audio/slashAudio';
 import { isAdMobEnabled, shouldTriggerInterstitial } from '@/services/monetization/adAdapter';
 import { useKiriStore } from '@/stores/useKiriStore';
@@ -400,6 +400,7 @@ export const PlayScreen = () => {
         '천상 도약 부활',
         '3초간 무적 상태의 벚꽃 질주로 즉시 복귀합니다.',
         () => {
+          trackReviveUsed('ad', hudRef.current.heightMeters);
           pendingFinalHudRef.current = null;
           setShowGameOverModal(false);
           engineRef.current?.revive();
@@ -412,6 +413,7 @@ export const PlayScreen = () => {
 
     const method = consumeRevive();
     if (method) {
+      trackReviveUsed(method, hudRef.current.heightMeters);
       pendingFinalHudRef.current = null;
       setShowGameOverModal(false);
       engineRef.current?.revive();
