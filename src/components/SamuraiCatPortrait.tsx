@@ -5,6 +5,7 @@ import {
   drawStylizedYokaiTarget,
   makePreviewTargetEntity,
 } from '@/engine/stylizedCharacterArt';
+import { onTargetSpriteReady } from '@/engine/spriteAtlas';
 import type { BladeId, CatSkinId, TargetKind } from '@/types';
 
 interface SamuraiCatPortraitProps {
@@ -101,31 +102,36 @@ export const YokaiTargetIcon = ({ kind, size = 46, className }: YokaiTargetIconP
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    let ctx: CanvasRenderingContext2D | null = null;
-    try {
-      ctx = canvas.getContext('2d');
-    } catch {
-      return;
-    }
-    if (!ctx) return;
+    const drawIcon = () => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      let ctx: CanvasRenderingContext2D | null = null;
+      try {
+        ctx = canvas.getContext('2d');
+      } catch {
+        return;
+      }
+      if (!ctx) return;
 
-    const dpr = Math.min(3, window.devicePixelRatio || 2);
-    canvas.width = Math.round(size * dpr);
-    canvas.height = Math.round(size * dpr);
+      const dpr = Math.min(3, window.devicePixelRatio || 2);
+      canvas.width = Math.round(size * dpr);
+      canvas.height = Math.round(size * dpr);
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, size, size);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, size, size);
 
-    ctx.save();
-    ctx.translate(size * 0.5, size * 0.53);
-    const baseRadius = kind === 'boss' ? 16 : kind === 'spike' ? 14 : 16;
-    const scale = size / 50;
-    ctx.scale(scale, scale);
-    const entity = makePreviewTargetEntity(kind, baseRadius);
-    drawStylizedYokaiTarget(ctx, entity, 0.8, 18, 22);
-    ctx.restore();
+      ctx.save();
+      ctx.translate(size * 0.5, size * 0.53);
+      const baseRadius = kind === 'boss' ? 16 : kind === 'spike' ? 14 : 16;
+      const scale = size / 50;
+      ctx.scale(scale, scale);
+      const entity = makePreviewTargetEntity(kind, baseRadius);
+      drawStylizedYokaiTarget(ctx, entity, 0.8, 18, 22);
+      ctx.restore();
+    };
+
+    drawIcon();
+    return onTargetSpriteReady(kind, drawIcon);
   }, [kind, size]);
 
   return (

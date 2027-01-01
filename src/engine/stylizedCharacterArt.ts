@@ -1,4 +1,5 @@
 import type { BladeDef, CatSkinId, TargetEntity, TargetKind } from '@/types';
+import { getTargetSprite } from '@/engine/spriteAtlas';
 import type { HeroAnimState } from '@/engine/inkArtRenderer';
 
 const INK_LINE = '#1C1917';
@@ -826,9 +827,16 @@ export function drawStylizedYokaiTarget(
   playerY: number,
 ): void {
   const r = t.radius;
+  const sprite = getTargetSprite(t.kind);
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+
+  if (sprite) {
+    drawSpriteYokaiTarget(ctx, t, sprite, timeSec, playerX, playerY);
+    ctx.restore();
+    return;
+  }
 
   if (t.kind === 'lantern') {
     const w = r * 1.36;
@@ -1565,6 +1573,254 @@ export function drawStylizedYokaiTarget(
   }
 
   ctx.restore();
+}
+
+function drawSpriteYokaiTarget(
+  ctx: CanvasRenderingContext2D,
+  t: TargetEntity,
+  sprite: HTMLImageElement,
+  timeSec: number,
+  playerX: number,
+  playerY: number,
+): void {
+  const r = t.radius;
+
+  if (t.kind === 'lantern') {
+    const glow = 0.2 + Math.sin(timeSec * 4 + t.phase) * 0.05;
+    ctx.fillStyle = `rgba(245, 158, 11, ${glow})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.38, 0, Math.PI * 2);
+    ctx.fill();
+
+    const size = r * 2.55;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    return;
+  }
+
+  if (t.kind === 'gold') {
+    ctx.save();
+    ctx.rotate(Math.sin(timeSec * 2.4 + t.phase) * 0.08);
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.2)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.24, 0, Math.PI * 2);
+    ctx.fill();
+    const size = r * 2.42;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    return;
+  }
+
+  if (t.kind === 'sakura') {
+    ctx.save();
+    ctx.fillStyle = 'rgba(244, 114, 182, 0.22)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.32, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.rotate(timeSec * 0.75);
+    const size = r * 2.45;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    return;
+  }
+
+  if (t.kind === 'bomb') {
+    // 이로운 연쇄 폭발 보너스임을 직관적으로 보여주는 따뜻한 황금빛 점선 폭발 반경
+    const pulse = Math.sin(timeSec * 7 + t.phase) * 2;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.62)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.34 + pulse * 0.4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    const size = r * 2.58;
+    ctx.drawImage(sprite, -size / 2, -size / 2 - 2, size, size);
+    return;
+  }
+
+  if (t.kind === 'spike') {
+    // 즉사 위험물: 고대비 진홍 펄스 경고 링 + 회전하는 가시 수리검
+    const dangerPulse = Math.sin(timeSec * 8 + t.phase) * 2.2;
+    ctx.save();
+    ctx.fillStyle = `rgba(225, 29, 72, ${0.14 + Math.sin(timeSec * 8 + t.phase) * 0.06})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 11 + dangerPulse * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 10 + dangerPulse * 0.7, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.rotate(timeSec * 2.2);
+    const size = r * 2.85;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    return;
+  }
+
+  if (t.kind === 'archer') {
+    const aimAngle = Math.atan2(playerY - t.y, playerX - t.x);
+    if (t.fireTimer !== undefined && t.fireTimer < 0.75) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.78)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(aimAngle) * 195, Math.sin(aimAngle) * 195);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const size = r * 2.55;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+
+    // 조준 방향으로 회전하는 일본 화궁(유미) 인디케이터
+    ctx.save();
+    ctx.rotate(aimAngle);
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(5, 0, r * 0.96, -0.85, 0.85);
+    ctx.stroke();
+    ctx.strokeStyle = '#E11D48';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(3, 0);
+    ctx.lineTo(r * 1.24, 0);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (t.kind === 'shielded') {
+    const shieldAngle = t.shieldAngle ?? Math.PI / 2;
+    const size = r * 2.5;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+
+    // 정면 강철 방패 아크 (막힘 방향)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.36)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.24, shieldAngle - 1.05, shieldAngle + 1.05);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#F1F5F9';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.24, shieldAngle - 1.0, shieldAngle + 1.0);
+    ctx.stroke();
+
+    // 후면 분홍 약점 핵 (공략 방향)
+    const weakAngle = shieldAngle + Math.PI;
+    const wx = Math.cos(weakAngle) * r * 1.12;
+    const wy = Math.sin(weakAngle) * r * 1.12;
+    ctx.fillStyle = '#FB7185';
+    ctx.strokeStyle = INK_LINE;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(wx, wy, 4.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    return;
+  }
+
+  if (t.kind === 'phantom') {
+    const phased = Boolean(t.isPhasedOut);
+    ctx.save();
+    if (phased) {
+      ctx.globalAlpha = 0.28;
+      ctx.strokeStyle = '#818CF8';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const size = r * 2.55;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    return;
+  }
+
+  if (t.kind === 'charger') {
+    const angle = t.chargeAngle ?? Math.atan2(playerY - t.y, playerX - t.x);
+    if (t.chargeState === 'telegraph') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(234, 88, 12, 0.88)';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(angle) * 205, Math.sin(angle) * 205);
+      ctx.stroke();
+      ctx.restore();
+    }
+    const size = r * 2.6;
+    ctx.drawImage(sprite, -size / 2, -size / 2, size, size);
+    return;
+  }
+
+  // boss
+  if (t.fireTimer !== undefined && t.fireTimer < 0.75) {
+    const aimAngle = Math.atan2(playerY - t.y, playerX - t.x);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(225, 29, 72, 0.68)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
+    for (const spread of [-0.26, 0, 0.26]) {
+      const a = aimAngle + spread;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(Math.cos(a) * 195, Math.sin(a) * 195);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // 회전 귀화 3개
+  for (let i = 0; i < 3; i += 1) {
+    const oa = timeSec * 2.2 + (i * Math.PI * 2) / 3;
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.arc(Math.cos(oa) * (r + 12), Math.sin(oa) * (r + 12), 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const size = r * 2.65;
+  ctx.drawImage(sprite, -size / 2, -size / 2 - 4, size, size);
+
+  if (t.hitFlash > 0.2) {
+    ctx.fillStyle = `rgba(254, 240, 138, ${Math.min(0.65, t.hitFlash * 0.6)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.04, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 상단 세그먼트 HP 바
+  const segW = 13;
+  const segGap = 3.5;
+  const totalW = t.maxHp * segW + (t.maxHp - 1) * segGap;
+  const startX = -totalW / 2;
+  const barY = -r - 28;
+  ctx.fillStyle = 'rgba(24, 21, 19, 0.85)';
+  ctx.beginPath();
+  ctx.roundRect(startX - 4, barY - 3, totalW + 8, 11, 5);
+  ctx.fill();
+  for (let i = 0; i < t.maxHp; i += 1) {
+    ctx.fillStyle = i < t.hp ? '#FACC15' : 'rgba(255, 255, 255, 0.2)';
+    ctx.beginPath();
+    ctx.roundRect(startX + i * (segW + segGap), barY, segW, 5, 2.5);
+    ctx.fill();
+  }
 }
 
 export function makePreviewTargetEntity(kind: TargetKind, radius: number = 20): TargetEntity {

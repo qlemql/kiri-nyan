@@ -18,6 +18,7 @@ import {
   drawTaperedSlashTrail,
   getAltitudeZone,
 } from '@/engine/inkArtRenderer';
+import { preloadTargetSprites } from '@/engine/spriteAtlas';
 import { slashAudio } from '@/services/audio/slashAudio';
 import { haptics } from '@/services/haptics/haptics';
 import type {
@@ -175,6 +176,7 @@ export class KiriSlashEngine {
   } | null = null;
 
   constructor(cfg: KiriEngineConfig, cb: KiriEngineCallbacks) {
+    preloadTargetSprites();
     this.cfg = cfg;
     this.cb = cb;
     this.worldH = cfg.worldHeight ?? WORLD_H;
@@ -2653,11 +2655,16 @@ export class KiriSlashEngine {
     const hitPad = this.getSlashHitPadding();
     let lockCount = 0;
 
+    const earlyAssist = this.getEarlyHitAssist();
+    let willHitSpike = false;
+
     for (const t of this.targets) {
       if (!t.alive) continue;
       if (t.kind === 'phantom' && t.isPhasedOut && this.rushTimer <= 0) continue;
       const d = distToSegment(t.x, t.y, this.playerX, this.playerY, ex, ey);
-      if (d <= t.radius + hitPad) {
+      const isSpikeHit = t.kind === 'spike' && d <= t.radius + 9;
+      const targetHitPad = t.kind === 'shielded' ? hitPad : hitPad + earlyAssist;
+      if (isSpikeHit || (t.kind !== 'spike' && d <= t.radius + targetHitPad)) {
         ctx.save();
         const isShieldBlocked =
           t.kind === 'shielded' &&
@@ -2667,17 +2674,39 @@ export class KiriSlashEngine {
             t.shieldAngle ?? Math.PI / 2,
           ) < 1.15;
 
-        if (t.kind === 'spike' || isShieldBlocked) {
-          ctx.strokeStyle = t.kind === 'spike' ? '#E11D48' : '#475569';
-          ctx.lineWidth = 2.2;
+        if (isSpikeHit || isShieldBlocked) {
+          if (isSpikeHit && this.rushTimer <= 0 && !this.shieldActive) {
+            willHitSpike = true;
+          }
+          ctx.strokeStyle = isSpikeHit ? '#DC2626' : '#475569';
+          ctx.lineWidth = isSpikeHit ? 2.8 : 2.2;
           ctx.lineCap = 'round';
-          const s = t.radius + 5;
+          const s = t.radius + 6;
           ctx.beginPath();
           ctx.moveTo(t.x - s, t.y - s);
           ctx.lineTo(t.x + s, t.y + s);
           ctx.moveTo(t.x + s, t.y - s);
           ctx.lineTo(t.x - s, t.y + s);
           ctx.stroke();
+
+          // 즉사 위험 / 방패 막힘 미니 태그
+          const label = isSpikeHit ? (this.shieldActive ? '수호 방어' : '위험 ✕') : '방패 막힘';
+          ctx.font = "800 10px 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif";
+          const tw = ctx.measureText(label).width;
+          const bw = tw + 12;
+          const by = t.y - t.radius - 16;
+          ctx.fillStyle = isSpikeHit
+            ? this.shieldActive
+              ? 'rgba(15, 118, 110, 0.92)'
+              : 'rgba(220, 38, 38, 0.94)'
+            : 'rgba(51, 65, 85, 0.92)';
+          ctx.beginPath();
+          ctx.roundRect(t.x - bw / 2, by - 8, bw, 16, 4);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, t.x, by + 0.5);
         } else {
           lockCount += 1;
           const b = t.radius + 6;
@@ -2733,22 +2762,26 @@ export class KiriSlashEngine {
       }
     }
 
-    const willResetDash = lockCount > 0 || parryLockCount > 0;
+    const willResetDash = !willHitSpike && (lockCount > 0 || parryLockCount > 0);
 
     // 3. 날렵한 카타나 조준 벡터 + 직관적 끝점 마커 (대시 리셋 가능: 채워진 다이아몬드 ◆ / 허공 소모: 빈 링 ○)
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.strokeStyle = this.cfg.blade.trailSecondary;
-    ctx.globalAlpha = willResetDash ? 0.55 : 0.26;
-    ctx.lineWidth = willResetDash ? 5 : 3;
+    ctx.strokeStyle = willHitSpike ? 'rgba(220, 38, 38, 0.45)' : this.cfg.blade.trailSecondary;
+    ctx.globalAlpha = willHitSpike ? 0.72 : willResetDash ? 0.55 : 0.26;
+    ctx.lineWidth = willHitSpike ? 6 : willResetDash ? 5 : 3;
     ctx.beginPath();
     ctx.moveTo(this.playerX, this.playerY);
     ctx.lineTo(ex, ey);
     ctx.stroke();
 
-    ctx.globalAlpha = willResetDash ? 0.92 : 0.48;
-    ctx.strokeStyle = willResetDash ? this.cfg.blade.trailPrimary : INK_PALETTE.inkMid;
-    ctx.lineWidth = willResetDash ? 2 : 1.5;
+    ctx.globalAlpha = willHitSpike ? 0.96 : willResetDash ? 0.92 : 0.48;
+    ctx.strokeStyle = willHitSpike
+      ? '#DC2626'
+      : willResetDash
+        ? this.cfg.blade.trailPrimary
+        : INK_PALETTE.inkMid;
+    ctx.lineWidth = willHitSpike ? 2.5 : willResetDash ? 2 : 1.5;
     ctx.setLineDash([7, 5]);
     ctx.lineDashOffset = -this.timeSec * 44;
     ctx.beginPath();
@@ -2758,7 +2791,19 @@ export class KiriSlashEngine {
     ctx.setLineDash([]);
 
     ctx.globalAlpha = 1;
-    if (willResetDash) {
+    if (willHitSpike) {
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.strokeStyle = '#DC2626';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -6);
+      ctx.lineTo(6, 6);
+      ctx.moveTo(6, -6);
+      ctx.lineTo(-6, 6);
+      ctx.stroke();
+      ctx.restore();
+    } else if (willResetDash) {
       const r = 6.2;
       ctx.save();
       ctx.translate(ex, ey);
