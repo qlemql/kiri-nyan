@@ -1,3 +1,1 @@
-# PRODUCTION_SWAP: Google AdMob 콘솔 -> 앱 -> app-ads.txt 에서 발급받은 pub ID로 교체하세요.
-# 예: google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
-google.com, pub-0000000000000000, DIRECT, f08c47fec0942fa0
+google.com, pub-2849444125420269, DIRECT, f08c47fec0942fa0

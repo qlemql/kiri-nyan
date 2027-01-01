@@ -7,23 +7,17 @@ import {
 } from '@/services/monetization/adAdapter';
 
 describe('adAdapter store compliance & release guards', () => {
-  it('detects Google test ad unit IDs before production release', () => {
-    const defaultHits = findRemainingTestAdUnitIds(ADMOB_IDS);
-    expect(defaultHits.length).toBeGreaterThan(0);
+  it('verifies zero Google test ad unit IDs remain in production ADMOB_IDS', () => {
+    expect(findRemainingTestAdUnitIds(ADMOB_IDS)).toEqual([]);
 
-    const prodIds = {
-      ios: {
-        rewarded: 'ca-app-pub-1234567890123456/1111111111',
-        interstitial: 'ca-app-pub-1234567890123456/2222222222',
-        banner: 'ca-app-pub-1234567890123456/3333333333',
-      },
+    const sampleWithTestId = {
+      ...ADMOB_IDS,
       android: {
-        rewarded: 'ca-app-pub-1234567890123456/4444444444',
-        interstitial: 'ca-app-pub-1234567890123456/5555555555',
-        banner: 'ca-app-pub-1234567890123456/6666666666',
+        ...ADMOB_IDS.android,
+        rewarded: 'ca-app-pub-3940256099942544/5224354917',
       },
-    } as const;
-    expect(findRemainingTestAdUnitIds(prodIds)).toEqual([]);
+    };
+    expect(findRemainingTestAdUnitIds(sampleWithTestId)).toEqual(['android.rewarded']);
   });
 
   it('enforces onboarding protection, rewarded-ad skip, and 90s interstitial cooldown', () => {

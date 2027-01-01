@@ -36,47 +36,47 @@ const envStr = (key: string, fallback: string): string => {
  */
 export const isAdMobEnabled = (): boolean => {
   const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_ENABLED;
-  return raw === 'true' || raw === true;
-};
-
-export const isAdMobTestMode = (): boolean => {
-  const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_TEST_MODE;
   if (raw === 'false' || raw === false) return false;
   return true;
 };
 
+export const isAdMobTestMode = (): boolean => {
+  const raw = (import.meta.env as Record<string, unknown>).VITE_ADMOB_TEST_MODE;
+  return raw === 'true' || raw === true;
+};
+
 /**
- * Google AdMob 광고 단위 ID (`.env` 미설정 시 Google 공식 테스트 ID 사용).
- * - iOS 앱 ID: `ios/App/App/Info.plist` (`GADApplicationIdentifier`)
- * - Android 앱 ID: `android/app/src/main/AndroidManifest.xml` (`com.google.android.gms.ads.APPLICATION_ID`)
+ * Google AdMob 실제 프로덕션 광고 단위 ID (`.env`로 오버라이드 가능).
+ * - iOS 앱 ID: `ios/App/App/Info.plist` (`ca-app-pub-2849444125420269~8200009787`)
+ * - Android 앱 ID: `android/app/src/main/AndroidManifest.xml` (`ca-app-pub-2849444125420269~8230074572`)
  */
 export const ADMOB_IDS: Record<'ios' | 'android', AdUnitGroup> = {
   ios: {
     rewarded: envStr(
       'VITE_ADMOB_IOS_REWARDED_ID',
-      'ca-app-pub-3940256099942544/1712485313',
+      'ca-app-pub-2849444125420269/1281522849',
     ),
     interstitial: envStr(
       'VITE_ADMOB_IOS_INTERSTITIAL_ID',
-      'ca-app-pub-3940256099942544/4411468910',
+      'ca-app-pub-2849444125420269/3734151169',
     ),
     banner: envStr(
       'VITE_ADMOB_IOS_BANNER_ID',
-      'ca-app-pub-3940256099942544/2934735716',
+      'ca-app-pub-2849444125420269/4260764779',
     ),
   },
   android: {
     rewarded: envStr(
       'VITE_ADMOB_ANDROID_REWARDED_ID',
-      'ca-app-pub-3940256099942544/5224354917',
+      'ca-app-pub-2849444125420269/4460763685',
     ),
     interstitial: envStr(
       'VITE_ADMOB_ANDROID_INTERSTITIAL_ID',
-      'ca-app-pub-3940256099942544/1033173712',
+      'ca-app-pub-2849444125420269/6960390784',
     ),
     banner: envStr(
       'VITE_ADMOB_ANDROID_BANNER_ID',
-      'ca-app-pub-3940256099942544/6300978111',
+      'ca-app-pub-2849444125420269/4972521690',
     ),
   },
 } as const;
