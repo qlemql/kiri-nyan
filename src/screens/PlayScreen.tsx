@@ -37,6 +37,7 @@ import {
 } from '@/constants/gameData';
 import { getAltitudeZone } from '@/engine/inkArtRenderer';
 import { KiriSlashEngine } from '@/engine/KiriSlashEngine';
+import { trackRunStart } from '@/services/analytics/analytics';
 import { slashAudio } from '@/services/audio/slashAudio';
 import { isAdMobEnabled, shouldTriggerInterstitial } from '@/services/monetization/adAdapter';
 import { useKiriStore } from '@/stores/useKiriStore';
@@ -139,8 +140,18 @@ export const PlayScreen = () => {
 
     const skinId = save.equippedSkin ?? 'classic';
     const skinBonusGoldPct = CAT_SKINS[skinId]?.bonusGoldPct ?? 0;
-    const currentBestHeight = useKiriStore.getState().save.bestHeight;
+    const latestSave = useKiriStore.getState().save;
+    const currentBestHeight = latestSave.bestHeight;
     const isChallengeRun = useKiriStore.getState().activeDailyChallenge;
+
+    trackRunStart({
+      runNumber: latestSave.totalRuns + 1,
+      bladeId,
+      skinId,
+      hasShield: boosters.shield,
+      hasHeadStart: boosters.headStart,
+      isDailyChallenge: isChallengeRun,
+    });
 
     return new KiriSlashEngine(
       {

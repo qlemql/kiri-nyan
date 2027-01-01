@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { trackException } from '@/services/analytics/analytics';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -17,6 +18,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
+    trackException(error.message || 'React ErrorBoundary crash', true, 'error_boundary');
     console.error('[ErrorBoundary]', error, info.componentStack);
   }
 

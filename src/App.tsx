@@ -6,12 +6,17 @@ import { HomeScreen } from '@/screens/HomeScreen';
 import { PassScreen } from '@/screens/PassScreen';
 import { PlayScreen } from '@/screens/PlayScreen';
 import { ShopScreen } from '@/screens/ShopScreen';
+import { trackScreenView } from '@/services/analytics/analytics';
 import { useKiriStore } from '@/stores/useKiriStore';
 
 export const App = () => {
   const route = useKiriStore((s) => s.route);
   const loadStorePrices = useKiriStore((s) => s.loadStorePrices);
   const syncStoreEntitlements = useKiriStore((s) => s.syncStoreEntitlements);
+
+  useEffect(() => {
+    trackScreenView(route);
+  }, [route]);
 
   useEffect(() => {
     void loadStorePrices();

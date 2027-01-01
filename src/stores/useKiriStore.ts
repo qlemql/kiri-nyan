@@ -38,6 +38,20 @@ import {
   syncEntitlementsWithStore,
   type StorePriceInfo,
 } from '@/services/monetization/iapAdapter';
+import {
+  getHeightBucket,
+  setAnalyticsUserProperties,
+  trackAdEvent,
+  trackIapFailure,
+  trackIapOfferView,
+  trackIapPurchase,
+  trackIapRefundRevoked,
+  trackIapRestore,
+  trackRunEnd,
+  trackTutorialComplete,
+  trackUnlockItem,
+  trackUpgradeTraining,
+} from '@/services/analytics/analytics';
 import type {
   AchievementDef,
   AppRoute,
@@ -449,6 +463,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     if (!state.save.tutorialSeen) {
       const nextSave: PlayerSave = { ...state.save, tutorialSeen: true };
       persistState(nextSave, extractMeta(state));
+      trackTutorialComplete(false);
       set({ save: nextSave, tutorialOpen: false });
     } else {
       set({ tutorialOpen: false });
@@ -504,6 +519,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     persistState(nextSave, extractMeta(state));
     slashAudio.playSakuraRush();
     haptics.light();
+    trackUpgradeTraining(key, lv + 1, cost);
     set({ save: nextSave, toast: `${meta.name} 수련 Lv.${lv + 1}` });
     return true;
   },
@@ -535,6 +551,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     persistState(nextSave, extractMeta(state));
     slashAudio.playSakuraRush();
     haptics.success();
+    trackUnlockItem('blade', id, blade.cost);
     set({
       save: nextSave,
       trialBladeId: state.trialBladeId === id ? null : state.trialBladeId,
@@ -575,6 +592,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     persistState(nextSave, extractMeta(state));
     slashAudio.playSakuraRush();
     haptics.success();
+    trackUnlockItem('skin', id, skin.cost);
     set({
       save: nextSave,
       toast: `${skin.name} 구매 및 장착 완료`,
@@ -1360,6 +1378,25 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
       ...extractMeta(state),
       starterOfferFirstSeenAt: nextStarterFirstSeen,
     });
+    trackRunEnd({
+      runNumber: nextTotalRuns,
+      heightMeters: hud.heightMeters,
+      score: hud.score,
+      goldEarned: earned,
+      maxCombo: hud.maxCombo,
+      bossesDefeated: hud.bossesDefeated,
+      deathReason: hud.deathReason ?? 'unknown',
+      isNewBest: hud.heightMeters > save.bestHeight,
+    });
+    setAnalyticsUserProperties({
+      best_height_bucket: getHeightBucket(nextSave.bestHeight),
+      total_runs: nextTotalRuns,
+      is_payer:
+        nextSave.adsRemoved ||
+        nextSave.starterBought ||
+        nextSave.passVipActive ||
+        Boolean(nextSave.masterBundleBought),
+    });
     set({
       save: nextSave,
       starterOfferFirstSeenAt: nextStarterFirstSeen,
@@ -1388,6 +1425,10 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
   },
 
   requestRewardAd: (title, desc, onDone, isInterstitial = false, placement = 'double_gold') => {
+    const adType = isInterstitial ? 'interstitial' : 'rewarded';
+    const adPlacement = isInterstitial ? 'between_runs' : placement;
+    trackAdEvent('requested', adType, adPlacement);
+
     const req = isInterstitial
       ? buildInterstitialAdRequest()
       : buildRewardedAdRequest(placement);
@@ -1400,21 +1441,27 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
 
         if (isInterstitial) {
           if (res.shown) {
+            trackAdEvent('completed', 'interstitial', adPlacement);
             get().markInterstitialShown();
+          } else {
+            trackAdEvent('failed', 'interstitial', adPlacement, res.offline ? 'offline' : 'not_shown');
           }
           onDone();
           return;
         }
 
         if (res.busy) {
+          trackAdEvent('failed', 'rewarded', adPlacement, 'busy');
           return;
         }
         if (res.offline) {
+          trackAdEvent('failed', 'rewarded', adPlacement, 'offline');
           set({ toast: '인터넷 연결을 확인한 뒤 다시 시도해 주세요.' });
           return;
         }
 
         if (res.rewarded) {
+          trackAdEvent('completed', 'rewarded', adPlacement);
           set({ watchedRewardedThisRun: true });
           onDone();
         } else if (import.meta.env.VITE_ADMOB_TEST_MODE !== 'false') {
@@ -1432,6 +1479,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
             adCallback: onDone,
           });
         } else {
+          trackAdEvent('failed', 'rewarded', adPlacement, 'load_failed');
           set({ toast: '광고를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.' });
         }
       })();
@@ -1477,6 +1525,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
   openOffer: (id) => {
     const found = findStoreOffer(id) ?? null;
     if (!found) return;
+    trackIapOfferView(found.id, found.priceLabel);
     set({ offerModal: found });
   },
 
@@ -1509,6 +1558,15 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
       Boolean(save.masterBundleBought) !== res.entitlements.masterBundleBought;
 
     if (!changed) return;
+
+    const revoked: string[] = [];
+    if (save.adsRemoved && !res.entitlements.adsRemoved) revoked.push('remove_ads');
+    if (save.starterBought && !res.entitlements.starterBought) revoked.push('starter_ronin');
+    if (save.passVipActive && !res.entitlements.passVipActive) revoked.push('climb_pass_vip');
+    if (save.masterBundleBought && !res.entitlements.masterBundleBought) {
+      revoked.push('master_bundle');
+    }
+    trackIapRefundRevoked(revoked);
 
     const nextBlades =
       res.entitlements.starterBought && !save.ownedBlades.includes('gold_dragon')
@@ -1544,6 +1602,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
     try {
       const receipt = await executePurchase(offerModal.id);
       if (!receipt.verified) {
+        trackIapFailure(offerModal.id, receipt.errorCode ?? (receipt.cancelled ? 'cancelled' : 'unknown'));
         set({
           offerModal: null,
           toast:
@@ -1554,6 +1613,15 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
         });
         return false;
       }
+
+      const priceInfo = get().iapPrices[offerModal.id];
+      trackIapPurchase({
+        transactionId: receipt.transactionId,
+        offerId: offerModal.id,
+        productId: receipt.productId,
+        priceLabel: priceInfo?.priceString || offerModal.priceLabel,
+        currencyCode: priceInfo?.currencyCode,
+      });
 
       const latestSave = get().save;
       const nextBlades =
@@ -1649,6 +1717,7 @@ export const useKiriStore = create<KiriStoreState>((set, get) => ({
           };
 
       persistState(nextSave, extractMeta(get()));
+      trackIapRestore(res.restoredOfferIds.length, res.authoritative);
       set({
         save: nextSave,
         toast: res.message,
