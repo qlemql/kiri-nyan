@@ -1,36 +1,52 @@
 import {
   BASE_DASH_DIST,
+  computeRelicBonuses,
+  drawScrollChoices,
+  getActiveScrollSynergies,
   getAltitudeGoldMultiplier,
   GRAVITY,
   INK_PALETTE,
+  RUN_SCROLL_LIST,
+  RUN_SCROLLS,
+  SCROLL_ALTITUDE_GATES,
+  SCROLL_SYNERGIES,
   WORLD_H,
   WORLD_W,
 } from '@/constants/gameData';
 import {
   drawBestHeightHorizon,
+  drawCrossSlashBeam,
   drawDetailedTarget,
   drawFirstRunAimGuide,
   drawInkBackground,
   drawInkMistWave,
   drawProjectileArrow,
+  drawRadialSpeedLines,
   drawSamuraiCatHero,
   drawSlicedSpriteHalf,
   drawTaperedSlashTrail,
   getAltitudeZone,
+  type CrossSlashBeam,
 } from '@/engine/inkArtRenderer';
 import { preloadTargetSprites } from '@/engine/spriteAtlas';
 import { slashAudio } from '@/services/audio/slashAudio';
 import { haptics } from '@/services/haptics/haptics';
 import type {
+  ActiveBossHud,
   AfterimageEntity,
   AltitudeZoneId,
   BladeDef,
+  BossArchetype,
   CalloutText,
   CatSkinId,
+  CollectionMasteryBonus,
+  ComputedRelicBonuses,
   DailyChallengeModifier,
   PetalParticle,
   PlayHudState,
   ProjectileEntity,
+  RunScrollId,
+  ScrollSynergyId,
   SlashTrail,
   SlicedHalf,
   TargetEntity,
@@ -48,6 +64,12 @@ export interface KiriEngineConfig {
   worldHeight?: number;
   bestHeight?: number;
   challengeModifier?: DailyChallengeModifier;
+  relicBonuses?: ComputedRelicBonuses;
+  collectionBonus?: Pick<
+    CollectionMasteryBonus,
+    'bonusRangePx' | 'bonusGoldPct' | 'bonusFocusSec'
+  >;
+  enableScrollDraft?: boolean;
 }
 
 export interface KiriEngineCallbacks {
@@ -114,6 +136,7 @@ export class KiriSlashEngine {
   }> = [];
   private ambientPetals: Array<{ x: number; y: number; s: number; spd: number; phase: number }> = [];
   private announcedBossIds = new Set<number>();
+  private parriedBossHits = new Map<number, Set<number>>();
 
   private nextId = 1;
   private timeSec = 0;
@@ -175,17 +198,92 @@ export class KiriSlashEngine {
     maxLife: number;
   } | null = null;
 
+  // v1.1.0 / v1.2.0 비급 · 시너지 · 유물 · 도감 마스터리 · 명검 고유 효과 상태
+  private readonly relic: ComputedRelicBonuses;
+  private readonly collection: Pick<
+    CollectionMasteryBonus,
+    'bonusRangePx' | 'bonusGoldPct' | 'bonusFocusSec'
+  >;
+  private activeScrolls: RunScrollId[] = [];
+  private activeSynergies: ScrollSynergyId[] = [];
+  private triggeredComboMilestones = new Set<number>();
+  private aegisRushCooldown = 0;
+  private shieldInvulnTimer = 0;
+  private bossLanternRespawnTimer = 1.4;
+  private pendingScrollChoices: RunScrollId[] | null = null;
+  private scrollRerollAvailable = false;
+  private lastBossHudKey = '';
+  private lastSlowMoBucket = -1;
+  private nextScrollGateIndex = 0;
+  private killCounterForRelic = 0;
+  private killCounterForBlade = 0;
+  private killCounterForScroll = 0;
+  private lightningArcs: Array<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    life: number;
+    maxLife: number;
+    color: string;
+  }> = [];
+  private shockwaves: Array<{
+    x: number;
+    y: number;
+    maxRadius: number;
+    life: number;
+    maxLife: number;
+    color: string;
+  }> = [];
+
+  // v1.3.0 화려한 타격감 ("뽕맛") 이펙트 풀
+  private impactFlash = 0;
+  private impactFlashColor = '#FFFFFF';
+  private rushBurstOverlay = 0;
+  private sparkStreaks: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    len: number;
+    color: string;
+    life: number;
+    maxLife: number;
+    isInk?: boolean;
+  }> = [];
+  private coinBursts: Array<{
+    x: number;
+    y: number;
+    vx: number;
+    vy: number;
+    rot: number;
+    vRot: number;
+    life: number;
+    maxLife: number;
+  }> = [];
+  private slashBeams: CrossSlashBeam[] = [];
+
   constructor(cfg: KiriEngineConfig, cb: KiriEngineCallbacks) {
     preloadTargetSprites();
     this.cfg = cfg;
     this.cb = cb;
+    this.relic = cfg.relicBonuses ?? computeRelicBonuses();
+    this.collection = cfg.collectionBonus ?? {
+      bonusRangePx: 0,
+      bonusGoldPct: 0,
+      bonusFocusSec: 0,
+    };
     this.worldH = cfg.worldHeight ?? WORLD_H;
     this.playerY = this.worldH - 130;
     this.startY = this.worldH - 130;
     this.mistY = this.worldH + 90;
     this.highestSpawnedY = this.worldH - 180;
     this.aimWorldY = this.worldH - 280;
-    this.shieldActive = Boolean(cfg.hasShield);
+    this.maxDashes = 3 + (cfg.blade.id === 'eclipse_blade' ? 1 : 0);
+    this.dashesLeft = this.maxDashes;
+    this.shieldActive = Boolean(cfg.hasShield || this.relic.autoShield);
+    this.fever = Math.min(90, this.relic.startingFever);
+    this.slowMoRemaining = this.getEffectiveFocusDuration();
     this.bossesDefeated = 0;
     this.bestHeightTarget = Math.max(0, cfg.bestHeight ?? 0);
     this.surpassedBest = false;
@@ -247,6 +345,38 @@ export class KiriSlashEngine {
     this.emitHud();
   }
 
+  private getActiveBossHud = (): ActiveBossHud | null => {
+    const boss = this.targets.find(
+      (t) =>
+        t.alive &&
+        t.kind === 'boss' &&
+        t.y >= this.cameraY - 90 &&
+        t.y <= this.cameraY + this.worldH + 40,
+    );
+    if (!boss) return null;
+    const archetype: BossArchetype = boss.bossArchetype ?? 'daruma';
+    const meta =
+      archetype === 'shogun'
+        ? { name: '강철 장군', hint: '방패 뒤 약점 공략' }
+        : archetype === 'kitsune'
+          ? { name: '구미호 환수', hint: '실체화 순간 일섬' }
+          : { name: '요괴 달마', hint: '화살 반사 2타' };
+    return {
+      name: meta.name,
+      hint: meta.hint,
+      archetype,
+      hp: Math.max(0, boss.hp),
+      maxHp: boss.maxHp,
+      enraged: Boolean(boss.bossEnraged),
+    };
+  };
+
+  private getSlowMoRatio = (): number =>
+    Math.max(0, Math.min(1, this.slowMoRemaining / Math.max(0.1, this.getEffectiveFocusDuration())));
+
+  private getBossHudKey = (boss: ActiveBossHud | null): string =>
+    boss ? `${boss.archetype}:${boss.hp}/${boss.maxHp}:${boss.enraged ? 1 : 0}` : '';
+
   getHud = (): PlayHudState => ({
     heightMeters: this.heightMeters,
     score: Math.round(this.score),
@@ -266,7 +396,149 @@ export class KiriSlashEngine {
     canRevive: !this.reviveUsed,
     gameOver: this.gameOver,
     deathReason: this.deathReason,
+    activeScrolls: [...this.activeScrolls],
+    activeSynergies: [...this.activeSynergies],
+    pendingScrollChoices: this.pendingScrollChoices ? [...this.pendingScrollChoices] : null,
+    scrollRerollAvailable: this.scrollRerollAvailable,
+    activeBoss: this.getActiveBossHud(),
+    slowMoRatio: this.getSlowMoRatio(),
   });
+
+  private hasScroll = (id: RunScrollId): boolean => this.activeScrolls.includes(id);
+
+  private hasSynergy = (id: ScrollSynergyId): boolean => this.activeSynergies.includes(id);
+
+  private getEffectiveFocusDuration = (): number =>
+    (this.cfg.focusDurationSec + this.relic.bonusFocusSec + this.collection.bonusFocusSec) *
+    (this.hasScroll('iron_mind') ? 1.35 : 1);
+
+  private handleShieldBreak = (originX: number, originY: number): void => {
+    this.shieldActive = false;
+    const invulnDur = 0.75 + this.relic.shieldInvulnBonusSec;
+    this.shieldInvulnTimer = Math.max(this.shieldInvulnTimer, invulnDur);
+    this.hurtAnimTimer = 0.28;
+    this.shake = Math.max(this.shake, 11);
+    this.impactFlash = Math.max(this.impactFlash, 0.22);
+    this.impactFlashColor = '#99F6E4';
+    slashAudio.playShieldBreak();
+    haptics.heavy();
+    this.spawnPetals(originX, originY, INK_PALETTE.shieldJade, 14);
+    this.spawnSparks(originX, originY, '#5EEAD4', 12);
+
+    // 방패 파괴 직후 근접 적 탄막을 제거해 연속 피격 즉사 방지
+    for (const proj of this.projectiles) {
+      if (proj.parried) continue;
+      if (Math.hypot(proj.x - originX, proj.y - originY) <= 90) {
+        proj.life = 0;
+      }
+    }
+
+    if (this.hasSynergy('absolute_aegis') && this.aegisRushCooldown <= 0) {
+      this.aegisRushCooldown = 12;
+      const cleanseRadius = 185;
+      this.shockwaves.push({
+        x: originX,
+        y: originY,
+        maxRadius: cleanseRadius,
+        life: 0.42,
+        maxLife: 0.42,
+        color: '#1B8782',
+      });
+      for (const target of this.targets) {
+        if (!target.alive || target.kind === 'boss') continue;
+        if (Math.hypot(target.x - originX, target.y - originY) <= cleanseRadius) {
+          this.killTarget(target, 0, 2, false);
+        }
+      }
+      for (const proj of this.projectiles) {
+        if (proj.parried) continue;
+        if (Math.hypot(proj.x - originX, proj.y - originY) <= cleanseRadius) {
+          proj.life = 0;
+        }
+      }
+      this.dashesLeft = this.maxDashes;
+      this.activateSakuraRush(1.4);
+      this.spawnCallout(originX, originY - 40, '절대 결계 정화', '#1B8782', 1.24);
+    } else {
+      this.spawnCallout(this.playerX, this.playerY - 38, '수호 발동', INK_PALETTE.shieldJade, 1.18);
+    }
+  };
+
+  private openScrollDraft = (): void => {
+    if (!this.cfg.enableScrollDraft || this.gameOver || this.pendingScrollChoices) return;
+    if (this.activeScrolls.length >= RUN_SCROLL_LIST.length) return;
+    const choices = drawScrollChoices(this.activeScrolls, 3);
+    if (choices.length === 0) return;
+    this.pendingScrollChoices = choices;
+    this.scrollRerollAvailable = true;
+    this.isAiming = false;
+    this.prevLockCount = 0;
+    slashAudio.playBossAppear();
+    haptics.success();
+    this.emitHud();
+  };
+
+  selectScroll = (id: RunScrollId): boolean => {
+    if (this.gameOver || !this.pendingScrollChoices || !this.pendingScrollChoices.includes(id)) {
+      return false;
+    }
+    if (!this.activeScrolls.includes(id)) {
+      this.activeScrolls.push(id);
+    }
+    this.pendingScrollChoices = null;
+    this.scrollRerollAvailable = false;
+
+    if (id === 'four_dashes') {
+      this.maxDashes += 1;
+      this.dashesLeft = this.maxDashes;
+    } else if (id === 'guardian_spirit') {
+      this.shieldActive = true;
+    }
+
+    const def = RUN_SCROLLS[id];
+    const nextSynergies = getActiveScrollSynergies(this.activeScrolls);
+    const newlyUnlocked = nextSynergies.filter((syn) => !this.activeSynergies.includes(syn));
+    this.activeSynergies = nextSynergies;
+
+    if (newlyUnlocked.length > 0) {
+      const synDef = SCROLL_SYNERGIES[newlyUnlocked[0]];
+      slashAudio.playSynergyAwaken();
+      this.shake = Math.max(this.shake, 11);
+      this.impactFlash = Math.max(this.impactFlash, 0.34);
+      this.impactFlashColor = '#FDE047';
+      this.rushBurstOverlay = 1;
+      this.shockwaves.push({
+        x: this.playerX,
+        y: this.playerY,
+        maxRadius: 155,
+        life: 0.45,
+        maxLife: 0.45,
+        color: synDef.color,
+      });
+      this.spawnSparks(this.playerX, this.playerY, '#FACC15', 16);
+      this.spawnPetals(this.playerX, this.playerY, '#FACC15', 18);
+      this.showStageBanner('SYNERGY', `${synDef.name} 공명 각성!`, synDef.color, 2.3);
+    } else {
+      slashAudio.playScrollSelect();
+      this.spawnSparks(this.playerX, this.playerY, def.color, 8);
+      this.showStageBanner('SCROLL', `${def.name} 습득`, def.color, 1.8);
+    }
+    this.emitHud();
+    return true;
+  };
+
+  rerollScrollChoices = (): boolean => {
+    if (this.gameOver || !this.pendingScrollChoices || !this.scrollRerollAvailable) return false;
+    this.scrollRerollAvailable = false;
+    const fresh = drawScrollChoices(this.activeScrolls, 3, this.pendingScrollChoices);
+    if (fresh.length > 0) {
+      this.pendingScrollChoices = fresh;
+    }
+    slashAudio.playDashWhoosh();
+    haptics.light();
+    this.emitHud();
+    return true;
+  };
 
   // 테스트 및 특수 이벤트용 표적 직접 배치
   spawnTarget = (target: Omit<TargetEntity, 'id'>): TargetEntity => {
@@ -389,7 +661,10 @@ export class KiriSlashEngine {
   };
 
   private emitHud = (): void => {
-    this.cb.onHud(this.getHud());
+    const hud = this.getHud();
+    this.lastBossHudKey = this.getBossHudKey(hud.activeBoss ?? null);
+    this.lastSlowMoBucket = Math.round((hud.slowMoRatio ?? 1) * 20);
+    this.cb.onHud(hud);
   };
 
   // 연속 상승 기세(ascentMomentum) + 연속 게이지 질주(rushChain) 기반 가속 배율
@@ -419,28 +694,64 @@ export class KiriSlashEngine {
     this.rushChainKeepTimer = 0;
   };
 
+  private maybeEnrageBoss = (boss: TargetEntity): void => {
+    if (
+      boss.kind !== 'boss' ||
+      boss.bossEnraged ||
+      boss.hp <= 0 ||
+      boss.maxHp < 4 ||
+      boss.hp > Math.ceil(boss.maxHp / 2)
+    ) {
+      return;
+    }
+    boss.bossEnraged = true;
+    boss.vx *= 1.35;
+    this.shake = Math.max(this.shake, 10);
+    this.impactFlash = Math.max(this.impactFlash, 0.2);
+    this.impactFlashColor = '#FDA4AF';
+    this.spawnPetals(boss.x, boss.y, '#E11D48', 16);
+    this.spawnSparks(boss.x, boss.y, '#E11D48', 12);
+    this.showStageBanner('BOSS ENRAGE', '보스 광폭화! 이동·탄막 가속', '#E11D48', 1.9);
+  };
   private getDashRange = (_altitudeMeters: number = this.heightMeters): number =>
     BASE_DASH_DIST +
     this.cfg.blade.bonusRange +
+    this.relic.bonusRangePx +
+    this.collection.bonusRangePx +
     Math.round(this.ascentMomentum * 26 + Math.min(26, this.combo * 2.2));
 
-  private getSlashHitPadding = (): number => 26 + this.cfg.slashWidthBonus;
+  private getScaledRushDuration = (): number =>
+    this.heightMeters >= 700 ? 1.75 : this.heightMeters >= 260 ? 2.15 : 2.55;
+
+  private getSlashHitPadding = (): number =>
+    26 + this.cfg.slashWidthBonus + (this.hasScroll('iron_mind') ? 12 : 0);
+
+  private getParryPadding = (): number =>
+    Math.round((this.getSlashHitPadding() + 8) * (this.cfg.blade.id === 'jade_ink' ? 1.45 : 1));
 
   private getEarlyHitAssist = (): number =>
     this.heightMeters < 140 ? Math.round((1 - this.heightMeters / 140) * 5) : 0;
 
   private getGoldMultiplier = (): number =>
-    1 + (this.cfg.goldBonusPct + this.cfg.blade.bonusGoldPct) / 100;
+    1 +
+    (this.cfg.goldBonusPct +
+      this.cfg.blade.bonusGoldPct +
+      this.relic.bonusGoldPct +
+      this.collection.bonusGoldPct +
+      (this.hasScroll('gold_magnet') ? 35 : 0)) /
+      100;
 
   // --- 사용자 원터치 조준 & 일섬 ---
   beginAim = (screenX: number, screenY: number): void => {
-    if (this.paused || this.gameOver || this.rushTimer > 0) return;
+    if (this.paused || this.gameOver || this.pendingScrollChoices || this.rushTimer > 0) return;
     if (this.dashesLeft <= 0) return;
 
     slashAudio.unlock();
     this.isAiming = true;
     this.prevLockCount = 0;
-    this.slowMoRemaining = this.cfg.focusDurationSec;
+    // 허공 난사로 슬로우를 무한 초기화하지 못하도록 최소 비상 조준 유예(0.18s)만 보장
+    const maxFocus = this.getEffectiveFocusDuration();
+    this.slowMoRemaining = Math.min(maxFocus, Math.max(this.slowMoRemaining, 0.18));
     if (this.started) {
       slashAudio.playSlowMoEnter();
     }
@@ -458,6 +769,13 @@ export class KiriSlashEngine {
       haptics.selectionChanged();
     }
     this.prevLockCount = lockCount;
+  };
+
+  cancelAim = (): void => {
+    if (!this.isAiming) return;
+    this.isAiming = false;
+    this.prevLockCount = 0;
+    this.emitHud();
   };
 
   releaseSlash = (): boolean => {
@@ -481,7 +799,9 @@ export class KiriSlashEngine {
 
   // 테스트/단축키용 직접 일섬 실행
   executeSlash = (angle: number): boolean => {
-    if (this.gameOver || this.dashesLeft <= 0) return false;
+    if (!Number.isFinite(angle) || this.gameOver || this.pendingScrollChoices || this.dashesLeft <= 0) {
+      return false;
+    }
 
     const isFirstSlash = !this.started;
     this.started = true;
@@ -527,11 +847,14 @@ export class KiriSlashEngine {
 
     // 경로 상의 적 투사체 패링 판정
     const hitPad = this.getSlashHitPadding();
+    const parryPad = this.getParryPadding();
+    const parryGoldMult = this.cfg.blade.id === 'jade_ink' ? 2 : 1;
     let parriedCount = 0;
+    let parryFeverGained = 0;
     for (const proj of this.projectiles) {
       if (proj.parried || proj.life <= 0) continue;
       const d = distToSegment(proj.x, proj.y, startX, startY, endX, endY);
-      if (d <= proj.radius + hitPad + 8) {
+      if (d <= proj.radius + parryPad) {
         proj.parried = true;
         proj.vx = -proj.vx * 2.1;
         proj.vy = -proj.vy * 2.1;
@@ -539,10 +862,13 @@ export class KiriSlashEngine {
         parriedCount += 1;
 
         this.score += 150;
-        this.goldEarned += Math.max(5, Math.round(5 * this.getGoldMultiplier()));
+        this.goldEarned += Math.max(5, Math.round(5 * this.getGoldMultiplier())) * parryGoldMult;
         this.spawnPetals(proj.x, proj.y, INK_PALETTE.goldBag, 10);
-        if (this.rushTimer <= 0) {
-          this.fever = Math.min(100, this.fever + 25);
+        if (this.rushTimer <= 0 && parryFeverGained < 45) {
+          const stepFever = parriedCount === 1 ? 25 : parriedCount === 2 ? 12 : 6;
+          const actualFever = Math.min(stepFever, 45 - parryFeverGained);
+          parryFeverGained += actualFever;
+          this.fever = Math.min(100, this.fever + actualFever);
         }
       }
     }
@@ -571,17 +897,55 @@ export class KiriSlashEngine {
       const targetHitPad =
         target.kind === 'shielded' ? hitPad : hitPad + this.getEarlyHitAssist();
       if (d <= target.radius + targetHitPad) {
-        if (target.kind === 'phantom' && target.isPhasedOut && this.rushTimer <= 0) {
-          this.spawnCallout(target.x, target.y - 22, '은신', '#6366F1', 0.95);
+        if (
+          (target.kind === 'phantom' ||
+            (target.kind === 'boss' && target.bossArchetype === 'kitsune')) &&
+          target.isPhasedOut &&
+          this.rushTimer <= 0 &&
+          this.cfg.blade.id !== 'phantom_violet'
+        ) {
+          this.spawnCallout(
+            target.x,
+            target.y - 22,
+            target.kind === 'boss' ? '구미호 은신' : '은신',
+            '#6366F1',
+            0.95,
+          );
           continue;
         }
-        if (target.kind === 'shielded' && this.rushTimer <= 0) {
+        if (
+          (target.kind === 'shielded' ||
+            (target.kind === 'boss' && target.bossArchetype === 'shogun')) &&
+          this.rushTimer <= 0
+        ) {
           const attackFromAngle = Math.atan2(startY - target.y, startX - target.x);
           const shieldAngle = target.shieldAngle ?? Math.PI / 2;
           const angleDiff = minimalAngleDiff(attackFromAngle, shieldAngle);
-          if (angleDiff < 1.15) {
+          const blockHalfAngle = target.kind === 'boss' ? 1.05 : 1.15;
+          const canBreakShield =
+            this.cfg.blade.id === 'eclipse_blade' && this.combo >= 5;
+          if (angleDiff < blockHalfAngle && !canBreakShield) {
             blockedShields.push(target);
           } else {
+            if (angleDiff < blockHalfAngle && canBreakShield) {
+              slashAudio.playShieldShatterBreak();
+              this.impactFlash = Math.max(this.impactFlash, 0.2);
+              this.impactFlashColor = '#FDE047';
+              this.slashBeams.push({
+                x: target.x,
+                y: target.y,
+                angle: Math.atan2(endY - startY, endX - startX),
+                length: 140,
+                width: 9,
+                color: '#FDE047',
+                cross: true,
+                life: 0.28,
+                maxLife: 0.28,
+              });
+              this.spawnSparks(target.x, target.y, '#E2E8F0', 14);
+              this.spawnCallout(target.x, target.y - 28, '방패 파쇄', '#BE123C', 1.16);
+              this.spawnPetals(target.x, target.y, '#FDE047', 10);
+            }
             hitTargets.push(target);
           }
         } else {
@@ -612,6 +976,19 @@ export class KiriSlashEngine {
         const t = hitTargets[i];
         if (Math.hypot(t.x - startX, t.y - startY) > shieldDist + 4) {
           hitTargets.splice(i, 1);
+        }
+      }
+      // 방패 뒤쪽의 가시·스침도 물리적으로 도달하지 않으므로 제외
+      if (
+        hitSpike &&
+        Math.hypot(hitSpike.x - startX, hitSpike.y - startY) > shieldDist + 4
+      ) {
+        hitSpike = null;
+      }
+      for (let i = grazedSpikes.length - 1; i >= 0; i -= 1) {
+        const s = grazedSpikes[i];
+        if (Math.hypot(s.x - startX, s.y - startY) > shieldDist + 4) {
+          grazedSpikes.splice(i, 1);
         }
       }
 
@@ -654,19 +1031,13 @@ export class KiriSlashEngine {
     }
 
     // 가시 충돌 처리: 수호 부적 보유 시 방어 + 가시 파괴 + 상향 반동
-    if (hitSpike && this.rushTimer <= 0) {
+    if (hitSpike && this.rushTimer <= 0 && this.shieldInvulnTimer <= 0) {
       if (this.shieldActive) {
-        this.shieldActive = false;
         hitSpike.alive = false;
         this.dashesLeft = this.maxDashes;
         this.playerVy = -340;
-        this.hurtAnimTimer = 0.28;
-        this.shake = Math.max(this.shake, 9);
-        slashAudio.playShieldBreak();
-        haptics.heavy();
-        this.spawnPetals(hitSpike.x, hitSpike.y, INK_PALETTE.shieldJade, 14);
         this.spawnPetals(hitSpike.x, hitSpike.y, INK_PALETTE.spikeRed, 10);
-        this.spawnCallout(this.playerX, this.playerY - 38, '수호 발동', INK_PALETTE.shieldJade, 1.18);
+        this.handleShieldBreak(hitSpike.x, hitSpike.y);
       } else {
         // 가시 충돌 지점에서 멈추고 강한 피격·충격파·반동 연출 후 게임오버!
         const toStartX = startX - hitSpike.x;
@@ -714,6 +1085,15 @@ export class KiriSlashEngine {
     if (parriedCount > 0) {
       this.dashesLeft = this.maxDashes;
       this.ascentMomentum = Math.min(1, this.ascentMomentum + 0.22);
+      if (this.cfg.blade.id === 'jade_ink') {
+        this.slowMoRemaining = this.getEffectiveFocusDuration();
+      } else {
+        const maxFocus = this.getEffectiveFocusDuration();
+        this.slowMoRemaining = Math.min(
+          maxFocus,
+          this.slowMoRemaining + maxFocus * 0.35 * parriedCount,
+        );
+      }
       if (this.rushChain > 0) {
         this.rushChainKeepTimer = Math.max(this.rushChainKeepTimer, 6.2);
       }
@@ -725,7 +1105,7 @@ export class KiriSlashEngine {
       haptics.heavy();
       this.spawnCallout(this.playerX, this.playerY - 40, '화살 반사', INK_PALETTE.goldBag, 1.24);
       if (this.rushTimer <= 0 && this.fever >= 100) {
-        this.activateSakuraRush(3.2);
+        this.activateSakuraRush(this.getScaledRushDuration());
       }
     }
 
@@ -769,7 +1149,7 @@ export class KiriSlashEngine {
         if (this.rushTimer <= 0) {
           this.fever = Math.min(100, this.fever + 8);
           if (this.fever >= 100) {
-            this.activateSakuraRush(3.2);
+            this.activateSakuraRush(this.getScaledRushDuration());
           }
         }
         slashAudio.playGraze();
@@ -809,7 +1189,16 @@ export class KiriSlashEngine {
     this.hurtAnimTimer = 0;
     this.resetClimbAcceleration();
 
-    // 무적 벚꽃 질주로 즉시 부활 + 안개 아래로 밀어냄
+    // 무적 벚꽃 질주로 즉시 부활 + 안개 아래로 밀어냄 + 잔존 적 탄막 제거 + 집중 시간 회복
+    this.projectiles = this.projectiles.filter((p) => {
+      if (!p.parried) {
+        this.parriedBossHits.delete(p.id);
+        return false;
+      }
+      return true;
+    });
+    this.shieldInvulnTimer = Math.max(this.shieldInvulnTimer, 0.8);
+    this.slowMoRemaining = this.getEffectiveFocusDuration();
     this.mistY = this.playerY + 260;
     this.dashesLeft = this.maxDashes;
     this.activateSakuraRush(2.8);
@@ -819,8 +1208,9 @@ export class KiriSlashEngine {
   };
 
   private resolveSlicedTargets = (hits: TargetEntity[], slashAngle: number): void => {
-    // 베기 성공 시 공중 대시 풀 충전 + 올라갈수록·연속일수록 점점 빨라지는 상승 가속!
+    // 베기 성공 시 공중 대시 & 슬로우 집중 시간 풀 충전 + 연속 상승 가속!
     this.dashesLeft = this.maxDashes;
+    this.slowMoRemaining = this.getEffectiveFocusDuration();
     const multi = hits.length;
     this.combo += multi;
     if (this.combo > this.maxCombo) this.maxCombo = this.combo;
@@ -836,11 +1226,16 @@ export class KiriSlashEngine {
     // 고속 상승 중일수록 히트스톱을 경쾌하게 줄여 속도감이 끊기지 않게 처리
     const speedSnap = Math.max(0.66, 1 - this.ascentMomentum * 0.3);
     if (multi >= 2) {
-      this.hitStop = Math.max(this.hitStop, 0.064 * speedSnap);
-      this.shake = Math.max(this.shake, Math.min(11, 4 + multi * 2.2));
+      this.hitStop = Math.max(this.hitStop, 0.068 * speedSnap);
+      this.shake = Math.max(this.shake, Math.min(13, 5 + multi * 2.4));
+      this.impactFlash = Math.max(this.impactFlash, Math.min(0.22, 0.1 + multi * 0.035));
+      this.impactFlashColor = '#FFFFFF';
+      this.rushBurstOverlay = Math.max(this.rushBurstOverlay, Math.min(0.85, 0.35 + multi * 0.15));
+      const lastTrail = this.trails[this.trails.length - 1];
+      if (lastTrail) lastTrail.width = 14 + Math.min(12, multi * 3);
     } else {
       this.hitStop = Math.max(this.hitStop, 0.026 * speedSnap);
-      this.shake = Math.max(this.shake, 3.2);
+      this.shake = Math.max(this.shake, 3.8);
     }
 
     if (this.combo >= 8) {
@@ -856,9 +1251,19 @@ export class KiriSlashEngine {
     let bombHit: TargetEntity | null = null;
     let sakuraHit = false;
 
+    const bossDmg = Math.min(
+      3,
+      1 + (this.hasScroll('boss_slayer') ? 1 : 0) + this.relic.bossBonusDamage,
+    );
+
     for (const target of hits) {
-      if (target.kind === 'boss' && target.hp > 1) {
-        target.hp -= 1;
+      if (target.kind === 'boss' && this.hasSynergy('golden_execution')) {
+        this.goldEarned += 15;
+        this.spawnPetals(target.x, target.y, '#FACC15', 6);
+        this.spawnCallout(target.x, target.y - 52, '참수 +15냥', '#B58110', 1.06);
+      }
+      if (target.kind === 'boss' && target.hp > bossDmg) {
+        target.hp -= bossDmg;
         target.hitFlash = 1;
         this.hitStop = Math.max(this.hitStop, 0.04);
         this.shake = Math.max(this.shake, 7);
@@ -868,15 +1273,52 @@ export class KiriSlashEngine {
         this.spawnCallout(
           target.x,
           target.y - 34,
-          `타격 ${target.hp}/${target.maxHp}`,
-          INK_PALETTE.bossPurple,
-          1.08,
+          bossDmg > 1 ? `강타 -${bossDmg} (${target.hp}/${target.maxHp})` : `타격 ${target.hp}/${target.maxHp}`,
+          bossDmg > 1 ? '#DC2626' : INK_PALETTE.bossPurple,
+          bossDmg > 1 ? 1.15 : 1.08,
         );
+        this.maybeEnrageBoss(target);
       } else {
         this.killTarget(target, slashAngle, multi);
         if (target.kind === 'bomb') bombHit = target;
         if (target.kind === 'sakura') sakuraHit = true;
       }
+    }
+
+    // 콤보 피버 마일스톤 보너스 (10 / 20 / 30연)
+    const comboMilestones: readonly [number, number][] = [
+      [10, 15],
+      [20, 35],
+      [30, 60],
+    ];
+    for (const [m, bonusGold] of comboMilestones) {
+      if (this.combo >= m && !this.triggeredComboMilestones.has(m)) {
+        this.triggeredComboMilestones.add(m);
+        this.goldEarned += bonusGold;
+        slashAudio.playComboMilestone(m);
+        slashAudio.playCoinBurst(2);
+        this.impactFlash = Math.max(this.impactFlash, 0.24);
+        this.impactFlashColor = '#FEF08A';
+        this.rushBurstOverlay = Math.max(this.rushBurstOverlay, 0.85);
+        this.spawnCoins(this.playerX, this.playerY, 8);
+        this.spawnPetals(this.playerX, this.playerY, '#FACC15', 14);
+        this.spawnCallout(
+          this.playerX,
+          this.playerY - 58,
+          `${m}연 보너스 +${bonusGold}냥`,
+          '#B58110',
+          1.18,
+        );
+      }
+    }
+
+    // 화염 충격파 패시브: 주홍 화염도(3연참+) 또는 업화 연참폭 비급(2연참+)
+    const triggerFlameWave =
+      (this.cfg.blade.id === 'crimson' && multi >= 3) ||
+      (this.hasScroll('flame_burst') && multi >= 2);
+    if (triggerFlameWave) {
+      const waveRadius = this.hasSynergy('storm_inferno') ? 165 : 120;
+      this.triggerFlameShockwave(this.playerX, this.playerY, waveRadius);
     }
 
     if (this.combo >= 8) {
@@ -920,13 +1362,16 @@ export class KiriSlashEngine {
     }
 
     if (sakuraHit && this.rushTimer <= 0) {
-      const sakuraRushDur =
-        this.heightMeters >= 700 ? 1.75 : this.heightMeters >= 260 ? 2.15 : 2.6;
-      this.activateSakuraRush(sakuraRushDur);
+      this.activateSakuraRush(this.getScaledRushDuration());
     }
   };
 
-  private killTarget = (target: TargetEntity, slashAngle: number, multi: number): void => {
+  private killTarget = (
+    target: TargetEntity,
+    slashAngle: number,
+    multi: number,
+    allowChain: boolean = true,
+  ): void => {
     if (!target.alive) return;
     target.alive = false;
     target.hp = 0;
@@ -960,29 +1405,84 @@ export class KiriSlashEngine {
     if (target.kind === 'boss') {
       this.bossesDefeated += 1;
       const bossBaseGold = 60 + Math.max(0, target.maxHp - 3) * 18;
+      const execMult = this.hasSynergy('golden_execution') ? 2 : 1;
       const gainedGold = Math.max(
         1,
-        Math.round(bossBaseGold * this.getGoldMultiplier() * comboTierBonus * hazardPayMult),
+        Math.round(bossBaseGold * this.getGoldMultiplier() * comboTierBonus * hazardPayMult) *
+          execMult,
       );
       this.score += Math.round((600 + Math.max(0, target.maxHp - 3) * 180) * comboTierBonus);
       this.goldEarned += gainedGold;
-      this.hitStop = Math.max(this.hitStop, 0.035);
-      this.shake = 5;
+      this.hitStop = Math.max(this.hitStop, 0.085);
+      this.shake = 14;
+      this.impactFlash = 0.38;
+      this.impactFlashColor = '#FEF08A';
+      this.rushBurstOverlay = 1;
+      this.slashBeams.push({
+        x: target.x,
+        y: target.y,
+        angle: slashAngle,
+        length: 235,
+        width: 15,
+        color: '#FACC15',
+        cross: true,
+        life: 0.42,
+        maxLife: 0.42,
+      });
+      this.shockwaves.push({
+        x: target.x,
+        y: target.y,
+        maxRadius: 175,
+        life: 0.48,
+        maxLife: 0.48,
+        color: '#7C3AED',
+      });
+      this.spawnCoins(target.x, target.y, 14);
+      this.spawnSparks(target.x, target.y, '#FEF08A', 18);
+      this.spawnSparks(target.x, target.y, '#1C1917', 10, true);
       slashAudio.playBossDefeat();
+      slashAudio.playCoinBurst(2);
       haptics.success();
       this.spawnPetals(target.x, target.y, INK_PALETTE.bossPurple, 24);
       this.spawnPetals(target.x, target.y, INK_PALETTE.goldBag, 14);
-      this.showStageBanner('BOSS SLAIN', `요괴 달마 격파  +${gainedGold}냥`, INK_PALETTE.goldBag, 2.0);
+      const slainName =
+        target.bossArchetype === 'shogun'
+          ? '강철 장군'
+          : target.bossArchetype === 'kitsune'
+            ? '구미호 환수'
+            : '요괴 달마';
+      this.showStageBanner('BOSS SLAIN', `${slainName} 격파  +${gainedGold}냥`, INK_PALETTE.goldBag, 2.0);
+      if (this.hasScroll('guardian_spirit')) {
+        this.shieldActive = true;
+      }
       if (this.rushTimer <= 0) {
         this.fever = Math.min(100, this.fever + 32);
         if (this.fever >= 100) {
-          this.activateSakuraRush(this.heightMeters >= 450 ? 2.0 : 2.6);
+          this.activateSakuraRush(this.getScaledRushDuration());
         }
       }
+      this.openScrollDraft();
       return;
     }
 
     this.spawnPetals(target.x, target.y, color, 8);
+    this.spawnSparks(target.x, target.y, this.cfg.blade.trailPrimary, multi >= 2 ? 9 : 5);
+    this.spawnSparks(target.x, target.y, '#1C1917', 3, true);
+    this.slashBeams.push({
+      x: target.x,
+      y: target.y,
+      angle: slashAngle,
+      length: multi >= 3 ? 165 : multi >= 2 ? 132 : 98,
+      width: multi >= 3 ? 10 : 7,
+      color: this.cfg.blade.trailPrimary,
+      cross: multi >= 3,
+      life: 0.24,
+      maxLife: 0.24,
+    });
+    if (target.kind === 'gold') {
+      this.spawnCoins(target.x, target.y, 6);
+      slashAudio.playCoinBurst(1);
+    }
     this.cutFlashes.push({
       x: target.x,
       y: target.y,
@@ -1035,7 +1535,28 @@ export class KiriSlashEngine {
     );
 
     this.score += gainedScore;
-    this.goldEarned += gainedGold;
+    this.goldEarned += gainedGold + (this.hasScroll('gold_magnet') ? 2 : 0);
+
+    // 황금 천룡도 고유 패시브: 처치 시 20% 확률 +6냥 황금 폭발
+    if (this.cfg.blade.id === 'gold_dragon' && Math.random() < 0.2) {
+      this.goldEarned += 6;
+      slashAudio.playCoinBurst(2);
+      this.spawnCoins(target.x, target.y, 7);
+      this.spawnPetals(target.x, target.y, '#FACC15', 8);
+      this.spawnCallout(target.x, target.y - 30, '용금 +6', '#D97706', 1.06);
+    }
+
+    // 파마 일섬록 비급: 특수 요괴(방패/유령/오니) 처치 시 +4냥 · 피버 +10%
+    if (
+      this.hasScroll('boss_slayer') &&
+      (target.kind === 'shielded' || target.kind === 'phantom' || target.kind === 'charger')
+    ) {
+      this.goldEarned += 4;
+      if (this.rushTimer <= 0) {
+        this.fever = Math.min(100, this.fever + 10);
+      }
+      this.spawnCallout(target.x, target.y - 38, '파마 +4냥', '#DC2626', 1.02);
+    }
 
     if (target.kind === 'shielded') {
       this.spawnCallout(target.x, target.y - 24, '약점 일섬', INK_PALETTE.sunRed, 1.12);
@@ -1045,6 +1566,27 @@ export class KiriSlashEngine {
       this.spawnCallout(target.x, target.y - 24, '돌격 저지', '#EA580C', 1.12);
     } else if (target.kind === 'gold') {
       this.spawnCallout(target.x, target.y - 16, `+${gainedGold}`, '#B45309', 1.08);
+    }
+
+    // 낙뢰 연쇄 (뇌전 비급: 2연참+ 또는 2처치 / 자전 환상도: 3처치 / 뇌신의 북 유물: N처치)
+    if (allowChain) {
+      this.killCounterForBlade += 1;
+      this.killCounterForRelic += 1;
+      this.killCounterForScroll += 1;
+      const shouldChainScroll =
+        this.hasScroll('lightning_chain') &&
+        (multi >= 2 || this.killCounterForScroll % 2 === 0);
+      const shouldChainBlade =
+        this.cfg.blade.id === 'phantom_violet' && this.killCounterForBlade % 3 === 0;
+      const shouldChainRelic =
+        this.relic.lightningEveryKills > 0 &&
+        this.killCounterForRelic % this.relic.lightningEveryKills === 0;
+
+      if (shouldChainScroll || shouldChainBlade || shouldChainRelic) {
+        const radius = Math.max(190, this.relic.lightningRadiusPx);
+        const color = shouldChainBlade ? '#7C3AED' : '#0EA5E9';
+        this.triggerLightningChain(target.x, target.y, radius, color);
+      }
     }
 
     // 피버 게이지 충전 (고도가 오를수록 피버 충전율·지속시간을 조여 무한 무적 날먹 원천 차단!)
@@ -1057,17 +1599,94 @@ export class KiriSlashEngine {
             : this.heightMeters >= 150
               ? 0.62
               : 0.92;
+      const feverBoostMult =
+        (this.cfg.blade.id === 'sakura' ? 1.1 : 1) *
+        (this.hasScroll('sakura_bloom') ? 1.4 : 1) *
+        (this.hasSynergy('celestial_unleashed') ? 1.25 : 1) *
+        (1 + this.relic.feverGainPct / 100);
       const feverDelta =
         target.kind === 'sakura'
-          ? Math.round(85 * feverScale)
-          : Math.round((11 + multi * 4) * feverScale);
+          ? Math.round(85 * feverScale * feverBoostMult)
+          : Math.round((11 + multi * 4) * feverScale * feverBoostMult);
       this.fever = Math.min(100, this.fever + feverDelta);
       if (this.fever >= 100) {
-        const rushDur =
-          this.heightMeters >= 700 ? 1.75 : this.heightMeters >= 260 ? 2.15 : 2.55;
-        this.activateSakuraRush(rushDur);
+        this.activateSakuraRush(this.getScaledRushDuration());
       }
     }
+  };
+
+  private triggerFlameShockwave = (ox: number, oy: number, radius: number): void => {
+    slashAudio.playFlameWave();
+    this.impactFlash = Math.max(this.impactFlash, 0.16);
+    this.impactFlashColor = '#FED7AA';
+    this.rushBurstOverlay = Math.max(this.rushBurstOverlay, 0.65);
+    this.shockwaves.push({
+      x: ox,
+      y: oy,
+      maxRadius: radius,
+      life: 0.4,
+      maxLife: 0.4,
+      color: '#EA580C',
+    });
+    this.spawnSparks(ox, oy, '#FB923C', 16);
+    this.spawnPetals(ox, oy, '#FB923C', 14);
+    this.spawnCallout(ox, oy - 36, '화염 충격파', '#EA580C', 1.16);
+    this.shake = Math.max(this.shake, 9.5);
+    for (const t of this.targets) {
+      if (!t.alive || t.kind === 'spike') continue;
+      if (Math.hypot(t.x - ox, t.y - oy) <= radius) {
+        if (t.kind === 'boss') {
+          if (t.hp > 1) {
+            t.hp -= 1;
+            t.hitFlash = 1;
+            this.maybeEnrageBoss(t);
+          } else {
+            this.killTarget(t, 0, 2, false);
+          }
+        } else {
+          this.killTarget(t, 0, 2, false);
+        }
+      }
+    }
+
+    if (this.hasSynergy('storm_inferno')) {
+      this.triggerLightningChain(ox, oy, 220, '#F97316');
+      this.triggerLightningChain(ox, oy, 240, '#7C3AED');
+    }
+  };
+
+  private triggerLightningChain = (
+    ox: number,
+    oy: number,
+    radius: number,
+    color: string,
+  ): void => {
+    let closest: TargetEntity | null = null;
+    let closestDist = radius;
+    for (const t of this.targets) {
+      if (!t.alive || t.kind === 'spike' || t.kind === 'boss') continue;
+      const d = Math.hypot(t.x - ox, t.y - oy);
+      if (d > 8 && d <= closestDist) {
+        closestDist = d;
+        closest = t;
+      }
+    }
+    if (!closest) return;
+    slashAudio.playLightning();
+    this.impactFlash = Math.max(this.impactFlash, 0.12);
+    this.impactFlashColor = '#E0F2FE';
+    this.lightningArcs.push({
+      x1: ox,
+      y1: oy,
+      x2: closest.x,
+      y2: closest.y,
+      life: 0.28,
+      maxLife: 0.28,
+      color,
+    });
+    this.spawnSparks(closest.x, closest.y, color, 10);
+    this.spawnCallout(closest.x, closest.y - 22, '낙뢰 연쇄', color, 1.02);
+    this.killTarget(closest, Math.atan2(closest.y - oy, closest.x - ox), 1, false);
   };
 
   private triggerBombBlast = (bx: number, by: number): void => {
@@ -1081,23 +1700,41 @@ export class KiriSlashEngine {
     for (const t of this.targets) {
       if (!t.alive) continue;
       if (Math.hypot(t.x - bx, t.y - by) <= blastRadius) {
-        this.killTarget(t, 0, 2);
+        if (t.kind === 'boss' && t.hp > 2) {
+          t.hp -= 2;
+          t.hitFlash = 1;
+          slashAudio.playBossHit();
+          haptics.heavy();
+          this.spawnPetals(t.x, t.y, INK_PALETTE.bombFuse, 10);
+          this.spawnCallout(
+            t.x,
+            t.y - 34,
+            `폭탄 치명타 ${t.hp}/${t.maxHp}`,
+            INK_PALETTE.bombFuse,
+            1.12,
+          );
+          this.maybeEnrageBoss(t);
+        } else {
+          this.killTarget(t, 0, 2);
+        }
       }
     }
   };
 
   private activateSakuraRush = (duration: number): void => {
+    const finalDuration = duration + (this.hasScroll('sakura_bloom') ? 0.7 : 0);
     const canChain = this.rushTimer > 0 || this.rushChainKeepTimer > 0;
     this.rushChain = canChain ? this.rushChain + 1 : 1;
     this.rushChainKeepTimer = 7.5;
-    this.rushTimer = duration;
-    this.rushDuration = duration;
+    this.rushTimer = finalDuration;
+    this.rushDuration = finalDuration;
 
     this.ascentMomentum = Math.min(1, 0.45 + (this.rushChain - 1) * 0.22);
     this.fever = 100;
     this.isAiming = false;
     this.prevLockCount = 0;
     this.dashesLeft = this.maxDashes;
+    this.slowMoRemaining = this.getEffectiveFocusDuration();
     slashAudio.setBgmRush(true);
     slashAudio.playSakuraRush();
     haptics.success();
@@ -1117,9 +1754,12 @@ export class KiriSlashEngine {
   };
 
   private triggerGameOver = (reason: 'mist' | 'spike' | 'arrow'): void => {
+    if (this.gameOver) return;
     this.gameOver = true;
     this.isAiming = false;
     this.prevLockCount = 0;
+    this.pendingScrollChoices = null;
+    this.scrollRerollAvailable = false;
     this.deathReason = reason;
     this.slashAnimTimer = 0;
     this.hurtAnimTimer = 0.9;
@@ -1133,7 +1773,8 @@ export class KiriSlashEngine {
 
   // --- 메인 업데이트 ---
   update = (rawDt: number): void => {
-    if (this.paused) return;
+    if (!Number.isFinite(rawDt) || rawDt <= 0) return;
+    if (this.paused || this.pendingScrollChoices) return;
     const dt = Math.min(rawDt, 0.033);
     this.timeSec += dt;
 
@@ -1157,6 +1798,8 @@ export class KiriSlashEngine {
     }
 
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 38);
+    if (this.aegisRushCooldown > 0) this.aegisRushCooldown = Math.max(0, this.aegisRushCooldown - dt);
+    if (this.shieldInvulnTimer > 0) this.shieldInvulnTimer = Math.max(0, this.shieldInvulnTimer - dt);
     if (this.slashAnimTimer > 0) this.slashAnimTimer = Math.max(0, this.slashAnimTimer - dt);
     if (this.hurtAnimTimer > 0 && !this.gameOver) {
       this.hurtAnimTimer = Math.max(0, this.hurtAnimTimer - dt);
@@ -1184,13 +1827,21 @@ export class KiriSlashEngine {
     // 불릿타임 배율 계산 (초반 0~120m는 여유로운 조준, 고고도일수록 집중 소모가 지속 증가해 도장 수련이 필수 스펙이 됨!)
     let timeScale = 1;
     if (this.isAiming && this.started) {
-      const focusDrainMult = this.getFocusDrainMult(this.heightMeters);
+      const focusDrainMult =
+        this.getFocusDrainMult(this.heightMeters) * (this.hasScroll('iron_mind') ? 0.75 : 1);
       this.slowMoRemaining -= dt * focusDrainMult;
       if (this.slowMoRemaining > 0) {
         timeScale = this.getSlowMoTimeScale(this.heightMeters);
       } else {
         // 슬로우모션 시간 종료 시 자동 발사
         this.releaseSlash();
+        if (this.gameOver || this.pendingScrollChoices) return;
+      }
+    } else if (this.started) {
+      // 비조준 비행 중에는 집중 시간을 완만하게 회복
+      const maxFocus = this.getEffectiveFocusDuration();
+      if (this.slowMoRemaining < maxFocus) {
+        this.slowMoRemaining = Math.min(maxFocus, this.slowMoRemaining + dt * 0.45);
       }
     }
 
@@ -1234,6 +1885,8 @@ export class KiriSlashEngine {
                   INK_PALETTE.sakuraPink,
                   1.12,
                 );
+                this.maybeEnrageBoss(t);
+                this.emitHud();
               } else {
                 this.killTarget(t, -Math.PI / 2, 2);
               }
@@ -1244,11 +1897,22 @@ export class KiriSlashEngine {
         }
       }
 
+      if (this.pendingScrollChoices) {
+        this.emitHud();
+        return;
+      }
+
       if (this.rushTimer <= 0) {
         this.fever = 0;
         this.rushChainKeepTimer = 7.2;
+        this.shieldInvulnTimer = Math.max(this.shieldInvulnTimer, 0.45);
         this.playerVy = Math.round(-435 * (1 + (this.getClimbSpeedMult() - 1) * 0.68));
-        this.dashesLeft = this.maxDashes;
+        if (this.hasSynergy('celestial_unleashed')) {
+          this.dashesLeft = this.maxDashes + 1;
+          this.ascentMomentum = Math.max(this.ascentMomentum, 0.75);
+        } else {
+          this.dashesLeft = this.maxDashes;
+        }
         slashAudio.setBgmRush(false);
         this.emitHud();
       }
@@ -1300,7 +1964,7 @@ export class KiriSlashEngine {
       );
       const baseMistSpeed = this.getBaseMistSpeed(this.heightMeters);
       const bossMistFactor =
-        this.heightMeters >= 800 ? 0.78 : this.heightMeters >= 400 ? 0.66 : 0.55;
+        this.heightMeters >= 800 ? 0.58 : this.heightMeters >= 400 ? 0.52 : 0.45;
       const mistSpeed = bossOnScreen ? baseMistSpeed * bossMistFactor : baseMistSpeed;
       this.mistY -= mistSpeed * simDt;
       // 초반에는 하단 여유를 넉넉히(86px) 두고, 고도가 오를수록 바짝 붙어 실수 허용치를 줄임
@@ -1384,7 +2048,7 @@ export class KiriSlashEngine {
         const state = t.chargeState ?? 'idle';
         const timer = (t.chargeTimer ?? 1.2) - simDt;
         const telegraphDur =
-          this.heightMeters >= 800 ? 0.5 : this.heightMeters >= 450 ? 0.65 : 0.85;
+          this.heightMeters >= 800 ? 0.58 : this.heightMeters >= 450 ? 0.68 : 0.85;
         if (state === 'idle') {
           t.chargeAngle = Math.atan2(this.playerY - t.y, this.playerX - t.x);
           if (timer <= 0) {
@@ -1394,7 +2058,10 @@ export class KiriSlashEngine {
             t.chargeTimer = timer;
           }
         } else if (state === 'telegraph') {
-          t.chargeAngle = Math.atan2(this.playerY - t.y, this.playerX - t.x);
+          // 발사 직전 0.28초는 예고선을 고정해 공정한 회피·요격 타이밍 제공
+          if (timer > 0.28) {
+            t.chargeAngle = Math.atan2(this.playerY - t.y, this.playerX - t.x);
+          }
           if (timer <= 0) {
             t.chargeState = 'dashing';
             t.chargeTimer = 0.65;
@@ -1411,14 +2078,11 @@ export class KiriSlashEngine {
           if (Math.hypot(t.x - this.playerX, t.y - this.playerY) < t.radius + 12) {
             if (this.rushTimer > 0) {
               this.killTarget(t, -Math.PI / 2, 1);
+            } else if (this.shieldInvulnTimer > 0) {
+              // 무적 프레임 중에는 충돌 피격 무시
             } else if (this.shieldActive) {
-              this.shieldActive = false;
-              this.hurtAnimTimer = 0.28;
               this.killTarget(t, a, 1);
-              this.shake = Math.max(this.shake, 9);
-              slashAudio.playShieldBreak();
-              haptics.heavy();
-              this.spawnCallout(this.playerX, this.playerY - 38, '수호 발동', INK_PALETTE.shieldJade, 1.18);
+              this.handleShieldBreak(t.x, t.y);
               this.emitHud();
             } else {
               this.deathImpactX = t.x;
@@ -1442,58 +2106,119 @@ export class KiriSlashEngine {
         }
       }
 
-      // 보스 등장 연출 & 주기적 패링 가능 화살 일제 사격
+      // 보스 등장 연출 & 주기적 패링 가능 화살 일제 사격 (화면 안쪽 진입 시에만 발사)
       if (
         this.started &&
         t.kind === 'boss' &&
-        t.y >= this.cameraY - 30 &&
-        t.y <= this.cameraY + this.worldH + 20
+        t.y >= this.cameraY + 12 &&
+        t.y <= this.cameraY + this.worldH - 12
       ) {
         if (!this.announcedBossIds.has(t.id)) {
           this.announcedBossIds.add(t.id);
           slashAudio.playBossAppear();
           haptics.heavy();
           this.shake = Math.max(this.shake, 5.5);
-          this.showStageBanner('BOSS GATE', '거대 요괴 달마  ·  화살 반사 시 2배 타격', INK_PALETTE.bossPurple, 2.2);
+          const bossTitle =
+            t.bossArchetype === 'shogun'
+              ? '철갑 수호장군  ·  후면 공략'
+              : t.bossArchetype === 'kitsune'
+                ? '구미호 영주  ·  실체화 요격'
+                : '거대 요괴 달마  ·  화살 반사 시 2배 타격';
+          this.showStageBanner('BOSS GATE', bossTitle, INK_PALETTE.bossPurple, 2.2);
         }
 
-        const bossCooldown = Math.max(1.15, 2.0 - Math.min(0.85, this.heightMeters / 1300));
-        const nextBossTimer = (t.fireTimer ?? bossCooldown) - simDt;
-        if (nextBossTimer <= 0) {
-          const baseAngle = Math.atan2(this.playerY - t.y, this.playerX - t.x);
-          const volleySpeed = 215 + Math.min(145, this.heightMeters * 0.16);
-          const spreads =
-            this.heightMeters >= 850
-              ? [-0.54, -0.36, -0.18, 0, 0.18, 0.36, 0.54]
-              : this.heightMeters >= 380
-                ? [-0.44, -0.22, 0, 0.22, 0.44]
-                : [-0.26, 0, 0.26];
-          for (const spread of spreads) {
-            const a = baseAngle + spread;
-            this.projectiles.push({
-              id: this.nextId++,
-              x: t.x,
-              y: t.y,
-              vx: Math.cos(a) * volleySpeed,
-              vy: Math.sin(a) * volleySpeed,
-              radius: 9,
-              parried: false,
-              life: 4.5,
-            });
-          }
-          slashAudio.playArrowFire();
-          t.fireTimer = bossCooldown;
+        // 보스전 중 발판 등불이 모두 소진되면 반대편 측면에 발판 등불을 보충해 대시 잠김 방지
+        const hasSupportLantern = this.targets.some(
+          (other) =>
+            other.alive &&
+            other.kind !== 'boss' &&
+            other.kind !== 'spike' &&
+            other.y >= t.y - 40 &&
+            other.y <= t.y + 120,
+        );
+        if (hasSupportLantern) {
+          this.bossLanternRespawnTimer = 1.4;
         } else {
-          t.fireTimer = nextBossTimer;
+          this.bossLanternRespawnTimer -= simDt;
+          if (this.bossLanternRespawnTimer <= 0) {
+            const spawnX = this.playerX < WORLD_W / 2 ? WORLD_W - 76 : 76;
+            const spawnY = t.y + 62;
+            this.pushFormationTarget('lantern', spawnX, spawnY);
+            this.spawnPetals(spawnX, spawnY, INK_PALETTE.lanternGold, 8);
+            this.bossLanternRespawnTimer = 1.8;
+          }
+        }
+
+        // 보스 고유 패턴: 철갑 수호장군 방패 회전 / 구미호 영주 은신 사이클
+        if (t.bossArchetype === 'shogun') {
+          const rotSpeed = t.bossEnraged ? 2.2 : 1.35;
+          t.shieldAngle = Math.PI / 2 + Math.sin(this.timeSec * rotSpeed + t.phase) * 0.95;
+        } else if (t.bossArchetype === 'kitsune') {
+          const nextPhase = (t.phaseTimer ?? 2.2) - simDt;
+          if (nextPhase <= 0) {
+            t.isPhasedOut = !t.isPhasedOut;
+            t.phaseTimer = t.isPhasedOut
+              ? t.bossEnraged
+                ? 0.55
+                : 0.7
+              : t.bossEnraged
+                ? 1.5
+                : 2.0;
+          } else {
+            t.phaseTimer = nextPhase;
+          }
+        }
+
+        // 은신(무적) 중인 구미호는 탄막을 발사하지 않도록 공정성 확보
+        if (!t.isPhasedOut) {
+          const baseBossCooldown = Math.max(1.15, 2.0 - Math.min(0.85, this.heightMeters / 1300));
+          const bossCooldown = t.bossEnraged ? baseBossCooldown * 0.78 : baseBossCooldown;
+          const nextBossTimer = (t.fireTimer ?? bossCooldown) - simDt;
+          if (nextBossTimer <= 0) {
+            const unparriedCount = this.projectiles.reduce(
+              (cnt, p) => cnt + (p.parried || p.life <= 0 ? 0 : 1),
+              0,
+            );
+            if (unparriedCount < 14) {
+              const baseAngle = Math.atan2(this.playerY - t.y, this.playerX - t.x);
+              const volleySpeed = 215 + Math.min(145, this.heightMeters * 0.16);
+              const spreads =
+                this.heightMeters >= 850
+                  ? [-0.54, -0.36, -0.18, 0, 0.18, 0.36, 0.54]
+                  : this.heightMeters >= 380
+                    ? [-0.44, -0.22, 0, 0.22, 0.44]
+                    : [-0.26, 0, 0.26];
+              let spawned = 0;
+              for (const spread of spreads) {
+                if (unparriedCount + spawned >= 14) break;
+                const a = baseAngle + spread;
+                this.projectiles.push({
+                  id: this.nextId++,
+                  x: t.x,
+                  y: t.y,
+                  vx: Math.cos(a) * volleySpeed,
+                  vy: Math.sin(a) * volleySpeed,
+                  radius: 9,
+                  parried: false,
+                  life: 4.5,
+                });
+                spawned += 1;
+              }
+              if (spawned > 0) slashAudio.playArrowFire();
+            }
+            t.fireTimer = bossCooldown;
+          } else {
+            t.fireTimer = nextBossTimer;
+          }
         }
       }
 
-      // 궁수 요괴 화살 발사 (고고도일수록 연사력과 탄속이 한층 매서워짐!)
+      // 궁수 요괴 화살 발사 (화면 안쪽 + 근접 불가 거리 + 화면 탄막 상한 적용!)
       if (
         this.started &&
         t.kind === 'archer' &&
-        t.y >= this.cameraY - 20 &&
-        t.y <= this.cameraY + this.worldH + 20
+        t.y >= this.cameraY + 12 &&
+        t.y <= this.cameraY + this.worldH - 12
       ) {
         const archerCooldown = Math.max(1.05, 3.0 - Math.min(1.95, this.heightMeters * 0.0024));
         const nextTimer = (t.fireTimer ?? archerCooldown) - simDt;
@@ -1501,22 +2226,30 @@ export class KiriSlashEngine {
           const dx = this.playerX - t.x;
           const dy = this.playerY - t.y;
           const dist = Math.hypot(dx, dy) || 1;
-          const arrowSpeed =
-            this.heightMeters < 180
-              ? 155 + Math.max(0, this.heightMeters - 80) * 1.01
-              : 210 + Math.min(185, this.heightMeters * 0.26);
-          this.projectiles.push({
-            id: this.nextId++,
-            x: t.x,
-            y: t.y,
-            vx: (dx / dist) * arrowSpeed,
-            vy: (dy / dist) * arrowSpeed,
-            radius: 9,
-            parried: false,
-            life: 4.5,
-          });
-          slashAudio.playArrowFire();
-          t.fireTimer = archerCooldown;
+          const unparriedCount = this.projectiles.reduce(
+            (cnt, p) => cnt + (p.parried || p.life <= 0 ? 0 : 1),
+            0,
+          );
+          if (dist < 56 || unparriedCount >= 14) {
+            t.fireTimer = 0.4;
+          } else {
+            const arrowSpeed =
+              this.heightMeters < 180
+                ? 155 + Math.max(0, this.heightMeters - 80) * 1.01
+                : 210 + Math.min(185, this.heightMeters * 0.26);
+            this.projectiles.push({
+              id: this.nextId++,
+              x: t.x,
+              y: t.y,
+              vx: (dx / dist) * arrowSpeed,
+              vy: (dy / dist) * arrowSpeed,
+              radius: 9,
+              parried: false,
+              life: 4.5,
+            });
+            slashAudio.playArrowFire();
+            t.fireTimer = archerCooldown;
+          }
         } else {
           t.fireTimer = nextTimer;
         }
@@ -1532,6 +2265,13 @@ export class KiriSlashEngine {
     this.ensureTargetsAbove();
     this.cleanupBelow();
     this.updateEffects(dt);
+
+    const nextBossKey = this.getBossHudKey(this.getActiveBossHud());
+    const nextSlowMoBucket =
+      this.isAiming && this.started ? Math.round(this.getSlowMoRatio() * 20) : this.lastSlowMoBucket;
+    if (nextBossKey !== this.lastBossHudKey || nextSlowMoBucket !== this.lastSlowMoBucket) {
+      this.emitHud();
+    }
   };
 
   private updateHeightAndCamera = (): void => {
@@ -1546,6 +2286,15 @@ export class KiriSlashEngine {
         haptics.success();
         this.spawnPetals(this.playerX, this.playerY, INK_PALETTE.goldBag, 14);
         this.showStageBanner('NEW RECORD', `최고 기록 돌파  ·  ${meters}m`, INK_PALETTE.goldBag, 2.1);
+      }
+
+      if (
+        this.cfg.enableScrollDraft &&
+        this.nextScrollGateIndex < SCROLL_ALTITUDE_GATES.length &&
+        meters >= SCROLL_ALTITUDE_GATES[this.nextScrollGateIndex]
+      ) {
+        this.nextScrollGateIndex += 1;
+        this.openScrollDraft();
       }
 
       const nextZone = getAltitudeZone(this.heightMeters);
@@ -1584,6 +2333,8 @@ export class KiriSlashEngine {
       hp?: number;
       shieldAngle?: number;
       fireTimer?: number;
+      bossArchetype?: BossArchetype;
+      phaseTimer?: number;
     },
   ): void => {
     const radius =
@@ -1606,8 +2357,10 @@ export class KiriSlashEngine {
       hp,
       maxHp: hp,
       hitFlash: 0,
+      bossArchetype: opts?.bossArchetype,
       shieldAngle: opts?.shieldAngle,
       fireTimer: opts?.fireTimer,
+      phaseTimer: opts?.phaseTimer,
       alive: true,
     });
   };
@@ -1624,7 +2377,9 @@ export class KiriSlashEngine {
         const stepMeters = Math.min(250, 120 + this.bossCountSpawned * 20);
         this.nextBossAltitude += stepMeters;
         const tier = this.bossCountSpawned;
-        const bossHp = Math.min(9, 2 + tier); // 1차:3, 2차:4, 3차:5 ... 7차+:9
+        const bossArchetype: BossArchetype =
+          tier % 3 === 1 ? 'daruma' : tier % 3 === 2 ? 'shogun' : 'kitsune';
+        const bossHp = Math.min(15, 2 + tier + (tier >= 4 ? tier - 3 : 0)); // 1차:3, 2차:4, 3차:5, 4차:7, 5차:9, 6차:11, 7차+:13..15
         const bossY = this.highestSpawnedY - 140;
         const bossSpeed = 58 + Math.min(72, (tier - 1) * 14);
         const lanternMove = tier >= 3 ? 42 + Math.min(48, tier * 8) : 0;
@@ -1633,10 +2388,13 @@ export class KiriSlashEngine {
         this.pushFormationTarget('lantern', 82, bossY + 64, { vx: lanternMove });
         this.pushFormationTarget('lantern', WORLD_W - 82, bossY + 64, { vx: -lanternMove });
 
-        // 거대 요괴 달마 보스
+        // 관문 보스 (달마 / 철갑 수호장군 / 구미호 영주 로테이션)
         this.pushFormationTarget('boss', WORLD_W / 2, bossY, {
           vx: bossSpeed,
           hp: bossHp,
+          bossArchetype,
+          shieldAngle: bossArchetype === 'shogun' ? Math.PI / 2 : undefined,
+          phaseTimer: bossArchetype === 'kitsune' ? 2.2 : undefined,
           fireTimer: Math.max(1.25, 2.0 - tier * 0.1),
         });
 
@@ -2078,10 +2836,14 @@ export class KiriSlashEngine {
 
   private updateProjectiles = (simDt: number): boolean => {
     const aliveList: ProjectileEntity[] = [];
+    let hudDirty = false;
 
     for (const p of this.projectiles) {
       p.life -= simDt;
-      if (p.life <= 0) continue;
+      if (p.life <= 0) {
+        this.parriedBossHits.delete(p.id);
+        continue;
+      }
 
       p.x += p.vx * simDt;
       p.y += p.vy * simDt;
@@ -2092,6 +2854,7 @@ export class KiriSlashEngine {
         p.y < this.cameraY - 420 ||
         p.y > this.cameraY + this.worldH + 220
       ) {
+        this.parriedBossHits.delete(p.id);
         continue;
       }
 
@@ -2101,26 +2864,39 @@ export class KiriSlashEngine {
         for (const t of this.targets) {
           if (!t.alive) continue;
           if (Math.hypot(t.x - p.x, t.y - p.y) <= t.radius + p.radius + 4) {
-            if (t.kind === 'boss' && t.hp > 2) {
-              if (t.hitFlash <= 0.4) {
-                t.hp = Math.max(1, t.hp - 2);
-                t.hitFlash = 1;
-                slashAudio.playBossHit();
-                haptics.heavy();
-                this.spawnPetals(t.x, t.y, INK_PALETTE.goldBag, 12);
-                this.spawnCallout(
-                  t.x,
-                  t.y - 34,
-                  `반사 치명타 ${t.hp}/${t.maxHp}`,
-                  '#D97706',
-                  1.12,
-                );
+            if (t.kind === 'boss') {
+              let hitSet = this.parriedBossHits.get(p.id);
+              if (!hitSet?.has(t.id)) {
+                if (!hitSet) {
+                  hitSet = new Set<number>();
+                  this.parriedBossHits.set(p.id, hitSet);
+                }
+                hitSet.add(t.id);
+                if (t.hp > 2) {
+                  t.hp -= 2;
+                  t.hitFlash = 1;
+                  slashAudio.playBossHit();
+                  haptics.heavy();
+                  this.spawnPetals(t.x, t.y, INK_PALETTE.goldBag, 12);
+                  this.spawnCallout(
+                    t.x,
+                    t.y - 34,
+                    `반사 치명타 ${t.hp}/${t.maxHp}`,
+                    '#D97706',
+                    1.12,
+                  );
+                  this.maybeEnrageBoss(t);
+                } else {
+                  this.killTarget(t, arrowAngle, 2);
+                }
+                hudDirty = true;
               }
             } else {
               this.killTarget(t, arrowAngle, 2);
               if (t.kind === 'bomb') {
                 this.triggerBombBlast(t.x, t.y);
               }
+              hudDirty = true;
             }
           }
         }
@@ -2137,14 +2913,10 @@ export class KiriSlashEngine {
             slashAudio.playParry();
             this.spawnPetals(p.x, p.y, INK_PALETTE.goldBag, 8);
             aliveList.push(p);
+          } else if (this.shieldInvulnTimer > 0) {
+            // 무적 프레임 중 적 화살 흡수/무시
           } else if (this.shieldActive) {
-            this.shieldActive = false;
-            this.hurtAnimTimer = 0.28;
-            this.shake = Math.max(this.shake, 9);
-            slashAudio.playShieldBreak();
-            haptics.heavy();
-            this.spawnPetals(p.x, p.y, INK_PALETTE.shieldJade, 14);
-            this.spawnCallout(this.playerX, this.playerY - 38, '수호 발동', INK_PALETTE.shieldJade, 1.18);
+            this.handleShieldBreak(p.x, p.y);
             this.emitHud();
           } else {
             this.playerVx = p.vx >= 0 ? 175 : -175;
@@ -2168,12 +2940,70 @@ export class KiriSlashEngine {
     }
 
     this.projectiles = aliveList;
+    if (hudDirty) {
+      this.emitHud();
+    }
     return true;
   };
 
   private cleanupBelow = (): void => {
     const cutoff = this.cameraY + this.worldH + 140;
-    this.targets = this.targets.filter((t) => t.alive && t.y < cutoff);
+    this.targets = this.targets.filter((t) => {
+      const keep = t.alive && t.y < cutoff;
+      if (!keep && t.kind === 'boss') {
+        this.announcedBossIds.delete(t.id);
+      }
+      return keep;
+    });
+  };
+
+  private spawnSparks = (
+    x: number,
+    y: number,
+    color: string,
+    count: number,
+    isInk: boolean = false,
+  ): void => {
+    for (let i = 0; i < count; i += 1) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = isInk ? 90 + Math.random() * 190 : 180 + Math.random() * 290;
+      const life = isInk ? 0.3 + Math.random() * 0.2 : 0.2 + Math.random() * 0.16;
+      this.sparkStreaks.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        len: isInk ? 4 + Math.random() * 4 : 11 + Math.random() * 14,
+        color,
+        life,
+        maxLife: life,
+        isInk,
+      });
+    }
+    if (this.sparkStreaks.length > 180) {
+      this.sparkStreaks.splice(0, this.sparkStreaks.length - 180);
+    }
+  };
+
+  private spawnCoins = (x: number, y: number, count: number): void => {
+    for (let i = 0; i < count; i += 1) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * 1.9;
+      const spd = 120 + Math.random() * 165;
+      const life = 0.55 + Math.random() * 0.25;
+      this.coinBursts.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 65,
+        rot: Math.random() * Math.PI,
+        vRot: (Math.random() - 0.5) * 14,
+        life,
+        maxLife: life,
+      });
+    }
+    if (this.coinBursts.length > 90) {
+      this.coinBursts.splice(0, this.coinBursts.length - 90);
+    }
   };
 
   private spawnPetals = (x: number, y: number, color: string, count: number): void => {
@@ -2193,6 +3023,9 @@ export class KiriSlashEngine {
         life,
         maxLife: life,
       });
+    }
+    if (this.petals.length > 160) {
+      this.petals.splice(0, this.petals.length - 160);
     }
   };
 
@@ -2228,6 +3061,9 @@ export class KiriSlashEngine {
       life: 0.76,
       maxLife: 0.76,
     });
+    if (this.callouts.length > 24) {
+      this.callouts.splice(0, this.callouts.length - 24);
+    }
   };
 
   private updateEffects = (dt: number): void => {
@@ -2278,6 +3114,52 @@ export class KiriSlashEngine {
     this.afterimages = this.afterimages.filter((a) => {
       a.alpha -= dt * 2.8;
       return a.alpha > 0;
+    });
+
+    this.lightningArcs = this.lightningArcs.filter((arc) => {
+      arc.life -= dt;
+      return arc.life > 0;
+    });
+
+    this.shockwaves = this.shockwaves.filter((sw) => {
+      sw.life -= dt;
+      return sw.life > 0;
+    });
+
+    if (this.impactFlash > 0) {
+      this.impactFlash = Math.max(0, this.impactFlash - dt * 2.4);
+    }
+    if (this.rushBurstOverlay > 0) {
+      this.rushBurstOverlay = Math.max(0, this.rushBurstOverlay - dt * 2.2);
+    }
+
+    this.sparkStreaks = this.sparkStreaks.filter((sp) => {
+      sp.life -= dt;
+      if (sp.life <= 0) return false;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+      if (sp.isInk) {
+        sp.vy += 320 * dt;
+      } else {
+        sp.vx *= 0.94;
+        sp.vy *= 0.94;
+      }
+      return true;
+    });
+
+    this.coinBursts = this.coinBursts.filter((c) => {
+      c.life -= dt;
+      if (c.life <= 0) return false;
+      c.vy += 420 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vRot * dt;
+      return true;
+    });
+
+    this.slashBeams = this.slashBeams.filter((b) => {
+      b.life -= dt;
+      return b.life > 0;
     });
   };
 
@@ -2370,6 +3252,134 @@ export class KiriSlashEngine {
     // 화살 투사체들
     for (const proj of this.projectiles) {
       drawProjectileArrow(ctx, proj);
+    }
+
+    // 화염 충격파 (이중 동심원) & 뇌전 연쇄 번개(분지형 아크) 이펙트
+    for (const sw of this.shockwaves) {
+      const ratio = Math.max(0, Math.min(1, sw.life / Math.max(0.001, sw.maxLife)));
+      const r = Math.max(1, sw.maxRadius * (1 - ratio * 0.72));
+      ctx.save();
+      ctx.strokeStyle = sw.color;
+      ctx.globalAlpha = ratio * 0.9;
+      ctx.lineWidth = 5.5 * ratio;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.globalAlpha = ratio * 0.75;
+      ctx.lineWidth = 2.2 * ratio;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, Math.max(2, r * 0.78), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const arc of this.lightningArcs) {
+      const ratio = Math.max(0, arc.life / arc.maxLife);
+      const segs = 5;
+      const pts: Array<[number, number]> = [[arc.x1, arc.y1]];
+      for (let i = 1; i < segs; i += 1) {
+        const t = i / segs;
+        pts.push([
+          arc.x1 + (arc.x2 - arc.x1) * t + (Math.random() - 0.5) * 20,
+          arc.y1 + (arc.y2 - arc.y1) * t + (Math.random() - 0.5) * 20,
+        ]);
+      }
+      pts.push([arc.x2, arc.y2]);
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      // 외곽 글로우
+      ctx.strokeStyle = arc.color;
+      ctx.globalAlpha = ratio * 0.45;
+      ctx.lineWidth = 9 * ratio + 2;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+
+      // 메인 볼트
+      ctx.globalAlpha = ratio;
+      ctx.lineWidth = 3.5 * ratio + 1;
+      ctx.stroke();
+
+      // 갈라지는 보조 번개 가지
+      const branchIdx = 2;
+      ctx.lineWidth = 2 * ratio;
+      ctx.beginPath();
+      ctx.moveTo(pts[branchIdx][0], pts[branchIdx][1]);
+      ctx.lineTo(
+        pts[branchIdx][0] + (Math.random() - 0.5) * 44,
+        pts[branchIdx][1] + (Math.random() - 0.5) * 44,
+      );
+      ctx.stroke();
+
+      // 순백 코어
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 1.6 * ratio;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i += 1) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 드라마틱 크로스 일섬 빔
+    for (const beam of this.slashBeams) {
+      drawCrossSlashBeam(ctx, beam);
+    }
+
+    // 방향성 스파크 스트릭 & 수묵 잉크 비말
+    for (const sp of this.sparkStreaks) {
+      const ratio = Math.max(0, sp.life / sp.maxLife);
+      ctx.save();
+      ctx.globalAlpha = ratio;
+      if (sp.isInk) {
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.len * 0.5 * ratio + 1, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        const speed = Math.hypot(sp.vx, sp.vy) || 1;
+        const dx = (sp.vx / speed) * sp.len * ratio;
+        const dy = (sp.vy / speed) * sp.len * ratio;
+        ctx.strokeStyle = sp.color;
+        ctx.lineWidth = 2.6 * ratio + 0.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(sp.x, sp.y);
+        ctx.lineTo(sp.x - dx, sp.y - dy);
+        ctx.stroke();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.1 * ratio;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 회전 황금 냥 코인 분수
+    for (const coin of this.coinBursts) {
+      const ratio = Math.max(0, coin.life / coin.maxLife);
+      const sx = Math.max(0.22, Math.abs(Math.cos(coin.rot)));
+      ctx.save();
+      ctx.translate(coin.x, coin.y);
+      ctx.globalAlpha = Math.min(1, ratio * 1.4);
+      ctx.fillStyle = '#FACC15';
+      ctx.strokeStyle = '#B45309';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 5.5 * sx, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#FEF9C3';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 2.2 * sx, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     // 반으로 갈라진 실제 스프라이트 조각들
@@ -2566,6 +3576,30 @@ export class KiriSlashEngine {
       ctx.restore();
     }
 
+    // 만화풍 방사형 집중선 (질주 / 5연쇄+ / 보스·연참·공명 각성 순간!)
+    const speedLineIntensity =
+      this.rushTimer > 0
+        ? Math.max(0.7, this.rushBurstOverlay)
+        : Math.max(this.rushBurstOverlay, this.combo >= 8 ? 0.45 : this.combo >= 5 ? 0.24 : 0);
+    if (speedLineIntensity > 0.02 && !this.gameOver) {
+      const lineColor =
+        this.rushTimer > 0
+          ? '#FDE047'
+          : this.combo >= 8
+            ? '#FACC15'
+            : this.cfg.blade.trailPrimary;
+      drawRadialSpeedLines(ctx, this.worldH, this.timeSec, speedLineIntensity, lineColor);
+    }
+
+    // 타격·연참·보스 격파·시너지 각성 순간 풀스크린 일섬 플래시
+    if (this.impactFlash > 0.01) {
+      ctx.save();
+      ctx.fillStyle = this.impactFlashColor;
+      ctx.globalAlpha = this.impactFlash * 0.48;
+      ctx.fillRect(0, 0, WORLD_W, this.worldH);
+      ctx.restore();
+    }
+
     // 가시·화살 피격 붉은 충격 플래시 (스크린 좌표)
     if (this.deathFlash > 0) {
       ctx.save();
@@ -2604,15 +3638,24 @@ export class KiriSlashEngine {
 
     for (const t of this.targets) {
       if (!t.alive || t.kind === 'spike') continue;
+      if (
+        (t.kind === 'phantom' || (t.kind === 'boss' && t.bossArchetype === 'kitsune')) &&
+        t.isPhasedOut &&
+        this.rushTimer <= 0 &&
+        this.cfg.blade.id !== 'phantom_violet'
+      ) {
+        continue;
+      }
       const d = distToSegment(t.x, t.y, this.playerX, this.playerY, ex, ey);
       if (d <= t.radius + hitPad) {
         const isShieldBlocked =
-          t.kind === 'shielded' &&
+          (t.kind === 'shielded' || (t.kind === 'boss' && t.bossArchetype === 'shogun')) &&
           this.rushTimer <= 0 &&
+          !(this.cfg.blade.id === 'eclipse_blade' && this.combo >= 5) &&
           minimalAngleDiff(
             Math.atan2(this.playerY - t.y, this.playerX - t.x),
             t.shieldAngle ?? Math.PI / 2,
-          ) < 1.15;
+          ) < (t.kind === 'boss' ? 1.05 : 1.15);
         if (!isShieldBlocked) {
           count += 1;
         }
@@ -2625,8 +3668,20 @@ export class KiriSlashEngine {
     const { ex, ey } = this.getAimEndPoint();
     const slashAngle = Math.atan2(ey - this.playerY, ex - this.playerX);
 
-    // 1. 슬로우모션 집중 게이지 (정교한 세선 아크)
-    const maxSlowMo = Math.max(0.01, this.cfg.focusDurationSec);
+    // 1. 1회 최대 도약 거리 원 (점선 가이드 링)
+    const maxDashRange = this.getDashRange();
+    ctx.save();
+    ctx.strokeStyle = 'rgba(28, 25, 23, 0.16)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(this.playerX, this.playerY, maxDashRange, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // 2. 슬로우모션 집중 게이지 (정교한 세선 아크)
+    const maxSlowMo = Math.max(0.01, this.getEffectiveFocusDuration());
     const focusRatio = this.started ? clamp(this.slowMoRemaining / maxSlowMo, 0, 1) : 1;
     const isLowFocus = focusRatio < 0.3;
     const ringRadius = 33;
@@ -2660,19 +3715,27 @@ export class KiriSlashEngine {
 
     for (const t of this.targets) {
       if (!t.alive) continue;
-      if (t.kind === 'phantom' && t.isPhasedOut && this.rushTimer <= 0) continue;
+      if (
+        (t.kind === 'phantom' || (t.kind === 'boss' && t.bossArchetype === 'kitsune')) &&
+        t.isPhasedOut &&
+        this.rushTimer <= 0 &&
+        this.cfg.blade.id !== 'phantom_violet'
+      ) {
+        continue;
+      }
       const d = distToSegment(t.x, t.y, this.playerX, this.playerY, ex, ey);
       const isSpikeHit = t.kind === 'spike' && d <= t.radius + 9;
       const targetHitPad = t.kind === 'shielded' ? hitPad : hitPad + earlyAssist;
       if (isSpikeHit || (t.kind !== 'spike' && d <= t.radius + targetHitPad)) {
         ctx.save();
         const isShieldBlocked =
-          t.kind === 'shielded' &&
+          (t.kind === 'shielded' || (t.kind === 'boss' && t.bossArchetype === 'shogun')) &&
           this.rushTimer <= 0 &&
+          !(this.cfg.blade.id === 'eclipse_blade' && this.combo >= 5) &&
           minimalAngleDiff(
             Math.atan2(this.playerY - t.y, this.playerX - t.x),
             t.shieldAngle ?? Math.PI / 2,
-          ) < 1.15;
+          ) < (t.kind === 'boss' ? 1.05 : 1.15);
 
         if (isSpikeHit || isShieldBlocked) {
           if (isSpikeHit && this.rushTimer <= 0 && !this.shieldActive) {
@@ -2746,10 +3809,11 @@ export class KiriSlashEngine {
     }
 
     let parryLockCount = 0;
+    const parryPad = this.getParryPadding();
     for (const proj of this.projectiles) {
       if (proj.parried || proj.life <= 0) continue;
       const d = distToSegment(proj.x, proj.y, this.playerX, this.playerY, ex, ey);
-      if (d <= proj.radius + hitPad + 8) {
+      if (d <= proj.radius + parryPad) {
         parryLockCount += 1;
         ctx.save();
         ctx.translate(proj.x, proj.y);

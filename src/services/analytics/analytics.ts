@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 
 export type AnalyticsPlatform = 'ios' | 'android' | 'web';
 
@@ -45,8 +45,16 @@ export const getHeightBucket = (meters: number): string => {
 };
 
 export const parseKrwPriceValue = (priceLabel: string): number => {
-  const digits = priceLabel.replace(/[^0-9]/g, '');
-  const parsed = Number.parseInt(digits, 10);
+  const cleaned = priceLabel.replace(/[^0-9.,]/g, '');
+  if (!cleaned) return 0;
+  const decimalMatch = cleaned.match(/[.,](\d{1,2})$/);
+  if (decimalMatch && decimalMatch.index !== undefined) {
+    const intPart = cleaned.slice(0, decimalMatch.index).replace(/[.,]/g, '');
+    const parsed = Number.parseFloat(`${intPart || '0'}.${decimalMatch[1]}`);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  const intOnly = cleaned.replace(/[.,]/g, '');
+  const parsed = Number.parseInt(intOnly, 10);
   return Number.isFinite(parsed) ? parsed : 0;
 };
 

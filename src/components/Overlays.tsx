@@ -1,22 +1,28 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
+  Check,
   CheckCircle2,
+  Coins,
+  Crown,
   Gift,
   Music,
   Play,
   ShieldCheck,
   Sparkles,
+  Swords,
   Vibrate,
   VibrateOff,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { RankingModal } from '@/components/RankingModal';
 import { TutorialModal } from '@/components/TutorialModal';
-import { BLADES, CAT_SKINS } from '@/constants/gameData';
+import { BLADES, CAT_SKINS, PIGGY_BANK_UNLOCK_MIN } from '@/constants/gameData';
+import { APP_VERSION } from '@/services/analytics/analytics';
 import { isAdMobEnabled } from '@/services/monetization/adAdapter';
-import { resolveOfferDisplayPrice } from '@/services/monetization/iapAdapter';
+import { findStoreOffer, resolveOfferDisplayPrice } from '@/services/monetization/iapAdapter';
 import { useKiriStore } from '@/stores/useKiriStore';
 
 export const Overlays = () => {
@@ -31,7 +37,10 @@ export const Overlays = () => {
     confirmOffer,
     iapPrices,
     iapPricesLoaded,
+    iapPricesLoading,
     iapBusy,
+    loadStorePrices,
+    canBreakPiggyBankToday,
     settingsOpen,
     setSettingsOpen,
     setTutorialOpen,
@@ -44,6 +53,10 @@ export const Overlays = () => {
 
   const [sec, setSec] = useState(3);
   const bgmOn = save.bgmOn ?? true;
+  const removeAdsOffer = findStoreOffer('remove_ads');
+  const removeAdsDisplay = removeAdsOffer
+    ? resolveOfferDisplayPrice(removeAdsOffer, iapPrices, iapPricesLoaded)
+    : null;
 
   useEffect(() => {
     if (!adOverlay.open) return;
@@ -65,6 +78,20 @@ export const Overlays = () => {
     const id = window.setTimeout(() => clearToast(), 2200);
     return () => window.clearTimeout(id);
   }, [toast, clearToast]);
+
+  useEffect(() => {
+    if (!settingsOpen && !offerModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (settingsOpen) {
+        setSettingsOpen(false);
+      } else if (offerModal && !iapBusy) {
+        closeOffer();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [settingsOpen, offerModal, iapBusy, setSettingsOpen, closeOffer]);
 
   const handleRemoveAdsUpsell = () => {
     cancelRewardAd();
@@ -115,7 +142,11 @@ export const Overlays = () => {
                 style={{ fontSize: '16px', padding: '12px 14px' }}
               >
                 <Sparkles size={16} />
-                <span>광고 영구 제거 · ₩5,500</span>
+                <span>
+                  {removeAdsDisplay?.purchasable
+                    ? `광고 영구 제거 · ${removeAdsDisplay.label}`
+                    : '광고 영구 제거'}
+                </span>
               </button>
             )}
           </div>
@@ -123,8 +154,36 @@ export const Overlays = () => {
       )}
 
       {offerModal && (
-        <div className="overlay-bg" role="dialog" aria-modal="true" aria-label="상점 결제">
+        <div
+          className="overlay-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="상점 결제"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !iapBusy) closeOffer();
+          }}
+        >
           <div className="scroll-modal">
+            <button
+              type="button"
+              className="modal-close-x"
+              disabled={iapBusy}
+              onClick={closeOffer}
+              aria-label="결제 창 닫기"
+            >
+              <X size={16} />
+            </button>
+            <div
+              className={`offer-hero-emblem tier-${offerModal.id}`}
+              aria-hidden="true"
+            >
+              {offerModal.id === 'starter_ronin' && <Swords size={28} />}
+              {offerModal.id === 'climb_pass_vip' && <Crown size={28} />}
+              {offerModal.id === 'remove_ads' && <Sparkles size={28} />}
+              {offerModal.id === 'master_bundle' && <Crown size={28} />}
+              {offerModal.id === 'gold_small' && <Coins size={28} />}
+              {offerModal.id === 'gold_big' && <Gift size={28} />}
+            </div>
             {offerModal.badge && (
               <div>
                 <span className="offer-badge" style={{ marginBottom: 0 }}>
@@ -142,41 +201,74 @@ export const Overlays = () => {
               offerModal.grantsDoubleGold ||
               offerModal.removesAds ||
               offerModal.unlocksPassVip) && (
-              <div className="offer-perks-list">
+              <div className="offer-perks-box">
                 {offerModal.unlockBlade && (
-                  <span className="offer-perk-chip">
-                    ⚔️ {BLADES[offerModal.unlockBlade].name}
-                  </span>
+                  <div className="offer-perk-row">
+                    <Check size={14} className="offer-perk-check" />
+                    <span>⚔️ {BLADES[offerModal.unlockBlade].name}</span>
+                  </div>
                 )}
                 {offerModal.unlockSkin && (
-                  <span className="offer-perk-chip">
-                    🐾 {CAT_SKINS[offerModal.unlockSkin].name}
-                  </span>
+                  <div className="offer-perk-row">
+                    <Check size={14} className="offer-perk-check" />
+                    <span>🐾 {CAT_SKINS[offerModal.unlockSkin].name}</span>
+                  </div>
                 )}
                 {offerModal.gold && (
-                  <span className="offer-perk-chip">
-                    💰 +{offerModal.gold.toLocaleString()}냥
-                  </span>
+                  <div className="offer-perk-row">
+                    <Check size={14} className="offer-perk-check" />
+                    <span>💰 +{offerModal.gold.toLocaleString()}냥</span>
+                  </div>
+                )}
+                {offerModal.id === 'gold_small' &&
+                  canBreakPiggyBankToday() &&
+                  (save.piggyBankGold ?? 0) >= PIGGY_BANK_UNLOCK_MIN && (
+                    <div className="offer-perk-row highlight">
+                      <Sparkles size={14} className="offer-perk-check" />
+                      <span>
+                        🐷 황금 저금통 보너스 +{(save.piggyBankGold ?? 0).toLocaleString()}냥
+                      </span>
+                    </div>
+                  )}
+                {offerModal.id === 'gold_big' && !save.goldBigFirstBought && (
+                  <div className="offer-perk-row highlight">
+                    <Sparkles size={14} className="offer-perk-check" />
+                    <span>✨ 첫 구매 2배 보너스 +15,000냥 (총 30,000냥)</span>
+                  </div>
                 )}
                 {offerModal.reviveTickets && (
-                  <span className="offer-perk-chip">
-                    🎟️ 부활권 +{offerModal.reviveTickets}장
-                  </span>
+                  <div className="offer-perk-row">
+                    <Check size={14} className="offer-perk-check" />
+                    <span>🎟️ 부활권 +{offerModal.reviveTickets}장</span>
+                  </div>
                 )}
                 {offerModal.grantsDoubleGold && (
-                  <span className="offer-perk-chip">✨ 모든 냥 영구 2배</span>
+                  <div className="offer-perk-row highlight">
+                    <Sparkles size={14} className="offer-perk-check" />
+                    <span>✨ 모든 냥 영구 2배</span>
+                  </div>
                 )}
                 {isAdMobEnabled() && offerModal.removesAds && (
-                  <span className="offer-perk-chip">🚫 전면 광고 영구 제거</span>
+                  <div className="offer-perk-row">
+                    <Check size={14} className="offer-perk-check" />
+                    <span>🚫 전면 광고 영구 제거</span>
+                  </div>
                 )}
                 {offerModal.unlocksPassVip && (
-                  <span className="offer-perk-chip">👑 VIP 패스 + 매일 무료 부활 +1회</span>
+                  <div className="offer-perk-row highlight">
+                    <Crown size={14} className="offer-perk-check" />
+                    <span>👑 VIP 패스 + 매일 무료 부활 +1회</span>
+                  </div>
                 )}
               </div>
             )}
 
             {(() => {
-              const display = resolveOfferDisplayPrice(offerModal, iapPrices, iapPricesLoaded);
+              const display = resolveOfferDisplayPrice(
+                offerModal,
+                iapPrices,
+                iapPricesLoaded && !iapPricesLoading,
+              );
               return (
                 <>
                   <div className="stat-box">
@@ -184,21 +276,32 @@ export const Overlays = () => {
                     <span className="stat-box-val">{display.label}</span>
                   </div>
 
-                  <button
-                    type="button"
-                    className="stamp-btn gold"
-                    disabled={iapBusy || !display.purchasable}
-                    onClick={() => void confirmOffer()}
-                  >
-                    <ShieldCheck size={19} />
-                    <span>
-                      {iapBusy
-                        ? '결제 진행 중...'
-                        : display.purchasable
-                          ? `${display.label} 구매하기`
-                          : display.label}
-                    </span>
-                  </button>
+                  {!display.purchasable && !iapPricesLoading ? (
+                    <button
+                      type="button"
+                      className="stamp-btn paper"
+                      disabled={iapBusy}
+                      onClick={() => void loadStorePrices()}
+                    >
+                      <span>스토어 가격 다시 불러오기</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="stamp-btn gold"
+                      disabled={iapBusy || !display.purchasable}
+                      onClick={() => void confirmOffer()}
+                    >
+                      <ShieldCheck size={19} />
+                      <span>
+                        {iapBusy
+                          ? '결제 진행 중...'
+                          : display.purchasable
+                            ? `${display.label} 구매하기`
+                            : display.label}
+                      </span>
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -216,8 +319,24 @@ export const Overlays = () => {
       )}
 
       {settingsOpen && (
-        <div className="overlay-bg" role="dialog" aria-modal="true" aria-label="설정">
+        <div
+          className="overlay-bg"
+          role="dialog"
+          aria-modal="true"
+          aria-label="설정"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+        >
           <div className="scroll-modal">
+            <button
+              type="button"
+              className="modal-close-x"
+              onClick={() => setSettingsOpen(false)}
+              aria-label="설정 창 닫기"
+            >
+              <X size={16} />
+            </button>
             <div className="modal-heading">설정</div>
 
             <div className="settings-toggle-list">
@@ -231,8 +350,8 @@ export const Overlays = () => {
                   {save.soundOn ? <Volume2 size={17} /> : <VolumeX size={17} />}
                   <span>효과음 (SFX)</span>
                 </span>
-                <span className={`settings-pill ${save.soundOn ? 'on' : ''}`}>
-                  {save.soundOn ? 'ON' : 'OFF'}
+                <span className={`toggle-switch ${save.soundOn ? 'on' : ''}`} aria-hidden="true">
+                  <span className="toggle-switch-knob" />
                 </span>
               </button>
 
@@ -246,8 +365,8 @@ export const Overlays = () => {
                   <Music size={17} />
                   <span>배경음 (BGM)</span>
                 </span>
-                <span className={`settings-pill ${bgmOn ? 'on' : ''}`}>
-                  {bgmOn ? 'ON' : 'OFF'}
+                <span className={`toggle-switch ${bgmOn ? 'on' : ''}`} aria-hidden="true">
+                  <span className="toggle-switch-knob" />
                 </span>
               </button>
 
@@ -261,8 +380,8 @@ export const Overlays = () => {
                   {save.hapticsOn ? <Vibrate size={17} /> : <VibrateOff size={17} />}
                   <span>진동 (Haptics)</span>
                 </span>
-                <span className={`settings-pill ${save.hapticsOn ? 'on' : ''}`}>
-                  {save.hapticsOn ? 'ON' : 'OFF'}
+                <span className={`toggle-switch ${save.hapticsOn ? 'on' : ''}`} aria-hidden="true">
+                  <span className="toggle-switch-knob" />
                 </span>
               </button>
             </div>
@@ -277,7 +396,7 @@ export const Overlays = () => {
             </div>
 
             <div className="settings-footer-meta">
-              <span>v1.0.0</span>
+              <span>v{APP_VERSION}</span>
               <span aria-hidden="true">·</span>
               <a
                 href="https://qlemql.github.io/kiri-nyan/privacy.html"

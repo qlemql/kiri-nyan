@@ -4,6 +4,7 @@ import {
   PRODUCT_CATEGORY,
   Purchases,
   type CustomerInfo,
+  type PurchasesStoreProduct,
 } from '@revenuecat/purchases-capacitor';
 import { STORE_OFFERS } from '@/constants/gameData';
 import type { StoreOffer, StoreOfferId } from '@/types';
@@ -123,6 +124,35 @@ export interface SyncEntitlementsResult {
 
 let revenueCatConfigured = false;
 let purchaseInFlight = false;
+let pricesFetchInFlight: Promise<Record<StoreOfferId, StorePriceInfo>> | null = null;
+const cachedStoreProducts = new Map<string, PurchasesStoreProduct>();
+
+const IAP_TIMEOUT_MS = 10_000;
+const IAP_PURCHASE_TIMEOUT_MS = 45_000;
+const IAP_SYNC_TIMEOUT_MS = 15_000;
+
+const withTimeout = <T>(promise: Promise<T>, ms: number, msg: string): Promise<T> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<T>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(msg)), ms);
+    }),
+  ]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+};
+
+const matchProductById = (
+  products: readonly PurchasesStoreProduct[],
+  pid: string,
+): PurchasesStoreProduct | undefined =>
+  products.find((p) => p.identifier === pid || p.identifier.startsWith(`${pid}:`));
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 const isDeviceOffline = (): boolean =>
   typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -168,6 +198,8 @@ export const isRevenueCatReady = (): boolean => revenueCatConfigured;
 export const resetIapStateForTests = (): void => {
   revenueCatConfigured = false;
   purchaseInFlight = false;
+  pricesFetchInFlight = null;
+  cachedStoreProducts.clear();
 };
 
 /**
@@ -265,6 +297,12 @@ const classifyPurchaseError = (err: unknown): { code: PurchaseErrorCode; message
         message: '네트워크 오류로 결제에 실패했습니다. 잠시 후 다시 시도해주세요.',
       };
     }
+    if (rawMsg.includes('timeout')) {
+      return {
+        code: 'offline',
+        message: '스토어 응답이 지연되고 있습니다. 네트워크 확인 후 다시 시도해주세요.',
+      };
+    }
     if (rawCode === '5' || rawCode.includes('NOT_AVAILABLE') || rawMsg.includes('not available')) {
       return {
         code: 'product_unavailable',
@@ -284,9 +322,9 @@ const classifyPurchaseError = (err: unknown): { code: PurchaseErrorCode; message
  * - 웹 프리뷰에서는 `gameData.ts`의 기본 `priceLabel`을 반환합니다.
  * - 네이티브에서 키 미설정·오프라인·상품 미등록 시 `available: false`를 반환해 잘못된 가격 노출을 막습니다.
  */
-export const fetchLocalizedStorePrices = async (): Promise<
-  Record<StoreOfferId, StorePriceInfo>
-> => {
+export const fetchLocalizedStorePrices = async (options?: {
+  retryDelayMs?: number;
+}): Promise<Record<StoreOfferId, StorePriceInfo>> => {
   const platform = resolveStorePlatform();
   const result = {} as Record<StoreOfferId, StorePriceInfo>;
 
@@ -302,38 +340,61 @@ export const fetchLocalizedStorePrices = async (): Promise<
     return result;
   }
 
-  // 기본값: 스토어 조회 전에는 미노출(unavailable)
-  for (const offer of STORE_OFFERS) {
-    result[offer.id] = {
-      offerId: offer.id,
-      productId: resolveProductId(offer.id, platform),
-      priceString: '',
-      available: false,
-    };
+  if (pricesFetchInFlight) {
+    return pricesFetchInFlight;
   }
 
-  if (isDeviceOffline()) {
-    return result;
-  }
+  const runFetch = async (): Promise<Record<StoreOfferId, StorePriceInfo>> => {
+    // 기본값: 스토어 조회 전에는 미노출(unavailable)
+    for (const offer of STORE_OFFERS) {
+      result[offer.id] = {
+        offerId: offer.id,
+        productId: resolveProductId(offer.id, platform),
+        priceString: '',
+        available: false,
+      };
+    }
 
-  if (!revenueCatConfigured) {
-    await initRevenueCat();
-  }
-  if (!revenueCatConfigured) {
-    return result;
-  }
+    if (isDeviceOffline()) {
+      return result;
+    }
 
-  try {
+    if (!revenueCatConfigured) {
+      await withTimeout(initRevenueCat(), IAP_TIMEOUT_MS, 'timeout').catch(() => false);
+    }
+    if (!revenueCatConfigured) {
+      return result;
+    }
+
     const productIds = STORE_OFFERS.map((offer) => resolveProductId(offer.id, platform));
-    const { products } = await Purchases.getProducts({
-      productIdentifiers: productIds,
-      type: PRODUCT_CATEGORY.NON_SUBSCRIPTION,
-    });
+    const retryDelayMs = options?.retryDelayMs ?? 300;
+    let products: PurchasesStoreProduct[] = [];
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await withTimeout(
+          Purchases.getProducts({
+            productIdentifiers: productIds,
+            type: PRODUCT_CATEGORY.NON_SUBSCRIPTION,
+          }),
+          IAP_TIMEOUT_MS,
+          'timeout',
+        );
+        products = Array.isArray(res?.products) ? res.products : [];
+        if (products.length > 0) break;
+      } catch {
+        // Retry once on transient store error / timeout
+      }
+      if (attempt === 0 && retryDelayMs > 0) {
+        await sleep(retryDelayMs);
+      }
+    }
 
     for (const offer of STORE_OFFERS) {
       const pid = resolveProductId(offer.id, platform);
-      const matched = products.find((p) => p.identifier === pid);
+      const matched = matchProductById(products, pid);
       if (matched && matched.priceString) {
+        cachedStoreProducts.set(pid, matched);
         result[offer.id] = {
           offerId: offer.id,
           productId: pid,
@@ -343,11 +404,14 @@ export const fetchLocalizedStorePrices = async (): Promise<
         };
       }
     }
-  } catch {
-    // 조회 실패 시 unavailable 유지 (하드코딩 ₩ 가격으로 오인 노출 방지)
-  }
 
-  return result;
+    return result;
+  };
+
+  pricesFetchInFlight = runFetch().finally(() => {
+    pricesFetchInFlight = null;
+  });
+  return pricesFetchInFlight;
 };
 
 /**
@@ -430,7 +494,7 @@ export const executePurchase = async (id: StoreOfferId): Promise<PurchaseReceipt
   purchaseInFlight = true;
   try {
     if (!revenueCatConfigured) {
-      await initRevenueCat();
+      await withTimeout(initRevenueCat(), IAP_TIMEOUT_MS, 'timeout').catch(() => false);
     }
     if (!revenueCatConfigured) {
       return {
@@ -446,11 +510,22 @@ export const executePurchase = async (id: StoreOfferId): Promise<PurchaseReceipt
       };
     }
 
-    const { products } = await Purchases.getProducts({
-      productIdentifiers: [productId],
-      type: PRODUCT_CATEGORY.NON_SUBSCRIPTION,
-    });
-    const product = products.find((p) => p.identifier === productId) ?? products[0];
+    let product = cachedStoreProducts.get(productId);
+    if (!product) {
+      const { products } = await withTimeout(
+        Purchases.getProducts({
+          productIdentifiers: [productId],
+          type: PRODUCT_CATEGORY.NON_SUBSCRIPTION,
+        }),
+        IAP_TIMEOUT_MS,
+        'timeout',
+      );
+      product = matchProductById(products ?? [], productId) ?? products?.[0];
+      if (product) {
+        cachedStoreProducts.set(productId, product);
+      }
+    }
+
     if (!product) {
       return {
         transactionId: '',
@@ -465,7 +540,11 @@ export const executePurchase = async (id: StoreOfferId): Promise<PurchaseReceipt
       };
     }
 
-    const result = await Purchases.purchaseStoreProduct({ product });
+    const result = await withTimeout(
+      Purchases.purchaseStoreProduct({ product }),
+      IAP_PURCHASE_TIMEOUT_MS,
+      'timeout',
+    );
     return {
       transactionId:
         result.transaction?.transactionIdentifier || createTransactionId(id, platform),
@@ -522,7 +601,11 @@ export const syncEntitlementsWithStore = async (
   }
 
   try {
-    const { customerInfo } = await Purchases.getCustomerInfo();
+    const { customerInfo } = await withTimeout(
+      Purchases.getCustomerInfo(),
+      IAP_SYNC_TIMEOUT_MS,
+      'timeout',
+    );
     return {
       authoritative: true,
       entitlements: extractAuthoritativeEntitlements(customerInfo),
@@ -577,7 +660,11 @@ export const restorePurchases = async (
     }
 
     try {
-      const { customerInfo } = await Purchases.restorePurchases();
+      const { customerInfo } = await withTimeout(
+        Purchases.restorePurchases(),
+        IAP_SYNC_TIMEOUT_MS,
+        'timeout',
+      );
       entitlements = extractAuthoritativeEntitlements(customerInfo);
       authoritative = true;
     } catch {

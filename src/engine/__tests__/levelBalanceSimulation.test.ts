@@ -5,9 +5,11 @@ import {
   BLADES,
   CAT_SKIN_LIST,
   CLIMB_PASS_TIERS,
+  computeRelicBonuses,
   getAltitudeGoldMultiplier,
   getTrainingCost,
   getZoneCombatAdvisory,
+  SCROLL_ALTITUDE_GATES,
   STORE_OFFERS,
   TRAINING_META,
 } from '@/constants/gameData';
@@ -194,7 +196,7 @@ describe('Hardcore Level Design, Progression Coupling & Economy Balance', () => 
 
       // Clear any phaser/shield state for traversal test & slash directly to it
       (next as { isPhasedOut?: boolean }).isPhasedOut = false;
-      if (next.kind === 'shielded') {
+      if (next.kind === 'shielded' || next.kind === 'boss') {
         (next as { shieldAngle?: number }).shieldAngle = -Math.PI / 2;
       }
       const angle = Math.atan2(next.y - pos.y, next.x - pos.x);
@@ -249,5 +251,89 @@ describe('Hardcore Level Design, Progression Coupling & Economy Balance', () => 
     const starterEffectiveValue = (starterOffer.gold ?? 0) + BLADES.gold_dragon.cost;
     expect(starterEffectiveValue).toBe(11_000);
     expect((totalVipPassGold + starterEffectiveValue) / grandTotalSink).toBeLessThan(0.25);
+  });
+
+  it('rotates 3 boss archetypes (daruma/shogun/kitsune), scales endgame boss HP to 11+, triggers HP 50% enrage, caps slash damage at 3, and opens 1st scroll at 45m', () => {
+    expect(SCROLL_ALTITUDE_GATES[0]).toBe(45);
+
+    const engine = new KiriSlashEngine(
+      {
+        blade: BLADES.sakura,
+        slashWidthBonus: 0,
+        focusDurationSec: 2.4,
+        goldBonusPct: 0,
+        hasHeadStart: true,
+      },
+      { onHud: () => {}, onGameOver: () => {} },
+    );
+
+    const seenBosses = new Map<number, { archetype?: string; maxHp: number }>();
+    engine.executeSlash(-Math.PI / 2);
+    for (let step = 0; step < 320 && engine.getHud().heightMeters < 2050; step += 1) {
+      for (const t of engine.getTargets()) {
+        if (t.kind === 'boss' && !seenBosses.has(t.id)) {
+          seenBosses.set(t.id, { archetype: t.bossArchetype, maxHp: t.maxHp });
+        }
+      }
+      const pos = engine.getPlayerPosition();
+      const next = engine
+        .getTargets()
+        .filter((t) => t.alive && t.kind !== 'spike' && t.y < pos.y - 10)
+        .sort((a, b) => b.y - a.y)[0];
+      if (!next) break;
+      (next as { isPhasedOut?: boolean }).isPhasedOut = false;
+      if (next.kind === 'shielded' || next.kind === 'boss') {
+        (next as { shieldAngle?: number }).shieldAngle = -Math.PI / 2;
+      }
+      engine.executeSlash(Math.atan2(next.y - pos.y, next.x - pos.x));
+      engine.update(0.016);
+    }
+
+    const archetypes = new Set([...seenBosses.values()].map((b) => b.archetype));
+    expect(archetypes.has('daruma')).toBe(true);
+    expect(archetypes.has('shogun')).toBe(true);
+    expect(archetypes.has('kitsune')).toBe(true);
+    const maxBossHp = Math.max(...[...seenBosses.values()].map((b) => b.maxHp));
+    expect(maxBossHp).toBeGreaterThanOrEqual(11);
+
+    // Verify HP 50% enrage & single-slash damage cap (3 max even with stacked boss_slayer + celestial_seal)
+    const testEng = new KiriSlashEngine(
+      {
+        blade: BLADES.sakura,
+        slashWidthBonus: 0,
+        focusDurationSec: 2.4,
+        goldBonusPct: 0,
+        enableScrollDraft: true,
+        relicBonuses: computeRelicBonuses({ celestial_seal: { level: 5, shards: 0 } }, ['celestial_seal']),
+      },
+      { onHud: () => {}, onGameOver: () => {} },
+    );
+    const internal = testEng as unknown as {
+      activeScrolls: string[];
+      pendingScrollChoices: string[] | null;
+      selectScroll: (id: string) => boolean;
+    };
+    internal.activeScrolls = [];
+    internal.pendingScrollChoices = ['boss_slayer', 'iron_mind', 'four_dashes'];
+    internal.selectScroll('boss_slayer');
+
+    const p = testEng.getPlayerPosition();
+    const boss = testEng.spawnTarget({
+      kind: 'boss',
+      bossArchetype: 'daruma',
+      x: p.x + 80,
+      y: p.y,
+      radius: 36,
+      vx: 60,
+      phase: 0,
+      hp: 6,
+      maxHp: 6,
+      hitFlash: 0,
+      alive: true,
+    });
+    expect(testEng.executeSlash(0)).toBe(true);
+    expect(boss.hp).toBe(3); // 1 base + 1 boss_slayer + 1 celestial_seal = 3 max
+    expect(boss.bossEnraged).toBe(true);
+    expect(boss.vx).toBeGreaterThan(60);
   });
 });

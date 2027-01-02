@@ -87,9 +87,19 @@ export interface AchievementDef {
   title: string;
   desc: string;
   badgeTitle: string;
-  metric: 'bestHeight' | 'totalSliced' | 'totalBossesDefeated' | 'ownedBlades' | 'ownedSkins' | 'totalRuns';
+  metric:
+    | 'bestHeight'
+    | 'totalSliced'
+    | 'totalBossesDefeated'
+    | 'ownedBlades'
+    | 'ownedSkins'
+    | 'totalRuns'
+    | 'ownedRelics'
+    | 'totalRelicLevels';
   target: number;
   rewardGold: number;
+  rewardShields?: number;
+  rewardRevives?: number;
 }
 
 export interface BladeDef {
@@ -97,6 +107,7 @@ export interface BladeDef {
   name: string;
   tagline: string;
   perkLabel: string;
+  passiveLabel: string;
   cost: number;
   trailPrimary: string;
   trailSecondary: string;
@@ -104,6 +115,125 @@ export interface BladeDef {
   bonusRange: number;
   bonusGoldPct: number;
 }
+
+export type RunScrollId =
+  | 'lightning_chain'
+  | 'four_dashes'
+  | 'sakura_bloom'
+  | 'gold_magnet'
+  | 'boss_slayer'
+  | 'iron_mind'
+  | 'flame_burst'
+  | 'guardian_spirit';
+
+export interface RunScrollDef {
+  id: RunScrollId;
+  name: string;
+  badge: string;
+  shortDesc: string;
+  color: string;
+}
+
+export type RelicRarity = 'rare' | 'epic' | 'legendary' | 'mythic';
+
+export type RelicId =
+  | 'wooden_bell'
+  | 'wind_fan'
+  | 'amber_charm'
+  | 'thunder_drum'
+  | 'sakura_hairpin'
+  | 'golden_toad'
+  | 'phoenix_feather'
+  | 'celestial_seal';
+
+export interface RelicDef {
+  id: RelicId;
+  name: string;
+  rarity: RelicRarity;
+  icon: string;
+  desc: string;
+  perLevelDesc: string;
+}
+
+export interface RelicSaveEntry {
+  level: number;
+  shards: number;
+}
+
+export interface ComputedRelicBonuses {
+  bonusRangePx: number;
+  bonusGoldPct: number;
+  bonusFocusSec: number;
+  startingFever: number;
+  feverGainPct: number;
+  autoShield: boolean;
+  shieldInvulnBonusSec: number;
+  bossBonusDamage: number;
+  lightningEveryKills: number;
+  lightningRadiusPx: number;
+  piggyBankBonusPct: number;
+}
+
+export interface ShrineSummonResult {
+  relicId: RelicId;
+  rarity: RelicRarity;
+  isNew: boolean;
+  leveledUp: boolean;
+  newLevel: number;
+  refundedGold: number;
+}
+
+export type ScrollSynergyId =
+  | 'storm_inferno'
+  | 'celestial_unleashed'
+  | 'golden_execution'
+  | 'absolute_aegis';
+
+export interface ScrollSynergyDef {
+  id: ScrollSynergyId;
+  name: string;
+  badge: string;
+  requires: readonly [RunScrollId, RunScrollId];
+  desc: string;
+  color: string;
+}
+
+export interface CollectionMasteryBonus {
+  bonusRangePx: number;
+  bonusGoldPct: number;
+  bonusFocusSec: number;
+  extraBlades: number;
+  extraSkins: number;
+  totalRelicLevels: number;
+}
+
+export interface NewcomerStepDef {
+  id: string;
+  step: number;
+  title: string;
+  desc: string;
+  metric:
+    | 'totalRuns'
+    | 'totalTraining'
+    | 'bestHeight'
+    | 'ownedRelics'
+    | 'totalBossesDefeated'
+    | 'ownedBlades';
+  target: number;
+  rewardGold: number;
+  rewardShields?: number;
+  rewardRevives?: number;
+}
+
+export interface DailyRunChestDef {
+  runsRequired: number;
+  label: string;
+  rewardGold: number;
+  rewardShields?: number;
+  rewardRevives?: number;
+}
+
+export type BossArchetype = 'daruma' | 'shogun' | 'kitsune';
 
 export interface TargetEntity {
   id: number;
@@ -116,6 +246,8 @@ export interface TargetEntity {
   hp: number;
   maxHp: number;
   hitFlash: number;
+  bossArchetype?: BossArchetype;
+  bossEnraged?: boolean;
   shieldAngle?: number;
   fireTimer?: number;
   phaseTimer?: number;
@@ -195,6 +327,15 @@ export interface CalloutText {
   maxLife: number;
 }
 
+export interface ActiveBossHud {
+  name: string;
+  hint: string;
+  archetype: BossArchetype;
+  hp: number;
+  maxHp: number;
+  enraged: boolean;
+}
+
 export interface PlayHudState {
   heightMeters: number;
   score: number;
@@ -214,6 +355,12 @@ export interface PlayHudState {
   canRevive: boolean;
   gameOver: boolean;
   deathReason: 'mist' | 'spike' | 'arrow' | null;
+  activeScrolls?: RunScrollId[];
+  activeSynergies?: ScrollSynergyId[];
+  pendingScrollChoices?: RunScrollId[] | null;
+  scrollRerollAvailable?: boolean;
+  activeBoss?: ActiveBossHud | null;
+  slowMoRatio?: number;
 }
 
 export interface DailyBounty {
@@ -293,4 +440,22 @@ export interface PlayerSave {
   soundOn: boolean;
   bgmOn?: boolean;
   hapticsOn: boolean;
+  relics?: Partial<Record<RelicId, RelicSaveEntry>>;
+  equippedRelics?: RelicId[];
+  shrinePityCount?: number;
+  shrineFreeDrawDate?: string | null;
+  shrineFreeDrawUsed?: boolean;
+  piggyBankGold?: number;
+  weeklyKey?: string | null;
+  weeklyBestHeight?: number;
+  weeklyClaimedKey?: string | null;
+  claimedNewcomerSteps?: string[];
+  newcomerGrandClaimed?: boolean;
+  dailyRunsDate?: string;
+  dailyRunsToday?: number;
+  claimedDailyRunChests?: number[];
+  adSkipDate?: string;
+  adSkipsUsedToday?: number;
+  goldBigFirstBought?: boolean;
+  piggyBankLastBreakDate?: string | null;
 }

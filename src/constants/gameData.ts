@@ -5,10 +5,23 @@ import type {
   CatSkinDef,
   CatSkinId,
   ClimbPassTier,
+  CollectionMasteryBonus,
+  ComputedRelicBonuses,
   ConsumableBundleDef,
   DailyChallengeDef,
   DailyChallengeModifier,
+  DailyRunChestDef,
+  NewcomerStepDef,
+  PlayerSave,
   PreRunBoosterId,
+  RelicDef,
+  RelicId,
+  RelicRarity,
+  RelicSaveEntry,
+  RunScrollDef,
+  RunScrollId,
+  ScrollSynergyDef,
+  ScrollSynergyId,
   StoreOffer,
   TrainingKey,
 } from '@/types';
@@ -42,6 +55,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '벚꽃 일섬도',
     tagline: '벚꽃잎을 흩날리며 베는 기본 명검',
     perkLabel: '균형 잡힌 기본 검기',
+    passiveLabel: '벚꽃 기운 충전 +10%',
     cost: 0,
     trailPrimary: '#D64575',
     trailSecondary: '#FCE7F3',
@@ -54,6 +68,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '주홍 화염도',
     tagline: '타오르는 주홍빛 검기로 멀리까지 일섬',
     perkLabel: '일섬 사거리 +12% · 냥 +10%',
+    passiveLabel: '3연참 시 화염 충격파 폭발',
     cost: 1200,
     trailPrimary: '#D94336',
     trailSecondary: '#FED7AA',
@@ -66,6 +81,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '청옥 수묵도',
     tagline: '맑은 청옥 먹물 궤적을 남기는 고수의 검',
     perkLabel: '사거리 +18% · 냥 +15%',
+    passiveLabel: '패링 범위 +45% · 반사 냥 2배 · 집중 회복',
     cost: 3500,
     trailPrimary: '#0F766E',
     trailSecondary: '#99F6E4',
@@ -78,6 +94,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '황금 천룡도',
     tagline: '황금 용의 기운으로 냥을 쓸어담는 전설의 보검',
     perkLabel: '사거리 +25% · 냥 +40%',
+    passiveLabel: '처치 시 20% 확률 +6냥 황금 폭발',
     cost: 8500,
     trailPrimary: '#D99B00',
     trailSecondary: '#FEF08A',
@@ -90,6 +107,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '자전 환상도',
     tagline: '보랏빛 번개 궤적으로 전장을 가르는 비검',
     perkLabel: '사거리 +30% · 냥 +55%',
+    passiveLabel: '은신 유령 관통 · 3처치마다 낙뢰 연쇄',
     cost: 16000,
     trailPrimary: '#7C3AED',
     trailSecondary: '#DDD6FE',
@@ -102,6 +120,7 @@ export const BLADES: Record<BladeId, BladeDef> = {
     name: '월식 천참도',
     tagline: '붉은 달을 베어내는 최상위 신화 명검',
     perkLabel: '사거리 +36% · 냥 +75%',
+    passiveLabel: '공중 4회 일섬 · 5연쇄 시 정면 방패 파괴',
     cost: 32000,
     trailPrimary: '#BE123C',
     trailSecondary: '#FDE047',
@@ -284,6 +303,8 @@ export const CLIMB_PASS_TIERS: ClimbPassTier[] = [
 
 export const DAILY_CHECKIN_REWARDS = [100, 150, 220, 300, 400, 550, 1000] as const;
 
+export const DAILY_AD_SKIP_LIMIT = 3;
+
 export const STORE_OFFERS: StoreOffer[] = [
   {
     id: 'starter_ronin',
@@ -298,7 +319,7 @@ export const STORE_OFFERS: StoreOffer[] = [
   {
     id: 'remove_ads',
     name: '황금 2배 영구 축복',
-    description: '모든 출격·방치 냥 영구 2배 + 1,200냥 (추후 광고 도입 시 평생 무료 제거)',
+    description: '전면 광고 영구 제거 + 모든 출격·방치 냥 영구 2배 + 매일 광고 스킵 3회 + 1,200냥',
     priceLabel: '₩5,500',
     badge: '핵심 추천',
     gold: 1200,
@@ -317,7 +338,7 @@ export const STORE_OFFERS: StoreOffer[] = [
   {
     id: 'master_bundle',
     name: '전설 검객 올인원 팩',
-    description: '영구 냥 2배 축복 + VIP 패스 + 흑영 닌자냥(4,800냥) + 6,000냥 + 부활권 5장',
+    description: '영구 냥 2배 축복 + 매일 광고 스킵 3회 + VIP 패스 + 흑영 닌자냥(4,800냥) + 6,000냥 + 부활권 5장',
     priceLabel: '₩12,900',
     badge: '최고 가치',
     gold: 6000,
@@ -330,7 +351,7 @@ export const STORE_OFFERS: StoreOffer[] = [
   {
     id: 'gold_small',
     name: '금화 복주머니',
-    description: '2,500냥 + 부활권 2장 즉시 지급',
+    description: '2,500냥 + 부활권 2장 즉시 지급 (저금통 개봉 가능)',
     priceLabel: '₩2,200',
     gold: 2500,
     reviveTickets: 2,
@@ -338,9 +359,9 @@ export const STORE_OFFERS: StoreOffer[] = [
   {
     id: 'gold_big',
     name: '황금 보물 상자',
-    description: '12,000냥 (+3,000냥 보너스) + 부활권 5장',
+    description: '12,000냥 (+3,000냥 보너스) + 부활권 5장 · 첫 구매 시 2배(30,000냥)!',
     priceLabel: '₩9,900',
-    badge: '최고 혜택',
+    badge: '첫 구매 2배',
     gold: 15000,
     reviveTickets: 5,
   },
@@ -349,6 +370,13 @@ export const STORE_OFFERS: StoreOffer[] = [
 export const IDLE_GOLD_PER_HOUR = 30;
 export const IDLE_MAX_HOURS = 8;
 export const IDLE_MIN_GOLD = 5;
+
+export const getIdleGoldPerHour = (bestHeight: number): number => {
+  if (bestHeight >= 800) return 80;
+  if (bestHeight >= 400) return 60;
+  if (bestHeight >= 150) return 45;
+  return IDLE_GOLD_PER_HOUR;
+};
 
 export const ACHIEVEMENTS: AchievementDef[] = [
   {
@@ -441,6 +469,33 @@ export const ACHIEVEMENTS: AchievementDef[] = [
     target: 3,
     rewardGold: 350,
   },
+  {
+    id: 'ach_relic_3',
+    title: '신사 유물 수집가',
+    desc: '신사 유물 3종 이상 보유',
+    badgeTitle: '⛩️ 신사 수호자',
+    metric: 'ownedRelics',
+    target: 3,
+    rewardGold: 600,
+  },
+  {
+    id: 'ach_relic_lv10',
+    title: '성물 각성의 달인',
+    desc: '보유 유물 누적 레벨 Lv.10 달성',
+    badgeTitle: '🌟 성물 각성자',
+    metric: 'totalRelicLevels',
+    target: 10,
+    rewardGold: 1200,
+  },
+  {
+    id: 'ach_runs_25',
+    title: '백전노장 검귀',
+    desc: '누적 출격 25회 달성',
+    badgeTitle: '🏆 불패의 검귀',
+    metric: 'totalRuns',
+    target: 25,
+    rewardGold: 800,
+  },
 ];
 
 const DAILY_CHALLENGE_POOL: readonly Omit<DailyChallengeDef, 'date'>[] = [
@@ -465,7 +520,7 @@ const DAILY_CHALLENGE_POOL: readonly Omit<DailyChallengeDef, 'date'>[] = [
     name: '청옥 궁수 패링 시련',
     desc: '궁수 매복을 뚫고 화살을 반사하세요! 120m 돌파 시 특별 보상',
     targetMeters: 120,
-    rewardGold: 350,
+    rewardGold: 420,
     rewardShieldTickets: 1,
   },
 ];
@@ -635,3 +690,501 @@ export const getZoneCombatAdvisory = (
   }
   return null;
 };
+
+// ===== v1.1.0 인런 로그라이크 비급 (3택 1) =====
+export const RUN_SCROLLS: Record<RunScrollId, RunScrollDef> = {
+  lightning_chain: {
+    id: 'lightning_chain',
+    name: '뇌전 연쇄 비급',
+    badge: '⚡ 뇌전',
+    shortDesc: '2연참 이상 또는 2처치마다 주변 적에게 낙뢰 연쇄',
+    color: '#7C3AED',
+  },
+  four_dashes: {
+    id: 'four_dashes',
+    name: '천공 사단 도약',
+    badge: '🌀 기동',
+    shortDesc: '최대 공중 일섬 횟수 +1회 (즉시 충전)',
+    color: '#0284C7',
+  },
+  sakura_bloom: {
+    id: 'sakura_bloom',
+    name: '만개 벚꽃 오의',
+    badge: '🌸 질주',
+    shortDesc: '피버 충전 +40% · 무적 질주 시간 +0.7초',
+    color: '#D6537C',
+  },
+  gold_magnet: {
+    id: 'gold_magnet',
+    name: '황금 복주머니',
+    badge: '💰 재화',
+    shortDesc: '획득 냥 +35% · 처치마다 +2냥 추가',
+    color: '#B58110',
+  },
+  boss_slayer: {
+    id: 'boss_slayer',
+    name: '파마 일섬록',
+    badge: '⚔️ 보스',
+    shortDesc: '보스 피해 +1 · 특수 요괴 처치 시 +4냥 · 피버 +10%',
+    color: '#DC2626',
+  },
+  iron_mind: {
+    id: 'iron_mind',
+    name: '명경지수 심법',
+    badge: '🧘 집중',
+    shortDesc: '집중 +35% · 소모 -25% · 참격 폭 +12px',
+    color: '#0F766E',
+  },
+  flame_burst: {
+    id: 'flame_burst',
+    name: '업화 연참폭',
+    badge: '🔥 폭발',
+    shortDesc: '2연참 이상 시 화염 충격파로 주변 소탕',
+    color: '#EA580C',
+  },
+  guardian_spirit: {
+    id: 'guardian_spirit',
+    name: '수호신 결계',
+    badge: '🛡️ 수호',
+    shortDesc: '즉시 수호 방패 획득 · 보스 격파 시 재충전',
+    color: '#1B8782',
+  },
+};
+
+export const RUN_SCROLL_LIST: RunScrollDef[] = Object.values(RUN_SCROLLS);
+
+export const SCROLL_ALTITUDE_GATES = [45, 130, 260, 440, 680, 980] as const;
+
+export const drawScrollChoices = (
+  owned: readonly RunScrollId[],
+  count = 3,
+  exclude: readonly RunScrollId[] = [],
+): RunScrollId[] => {
+  const unowned = RUN_SCROLL_LIST.map((s) => s.id).filter((id) => !owned.includes(id));
+  const preferred = unowned.filter((id) => !exclude.includes(id));
+  const pool = preferred.length >= count ? [...preferred] : [...unowned];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = pool[i];
+    pool[i] = pool[j];
+    pool[j] = tmp;
+  }
+  return pool.slice(0, Math.min(count, pool.length));
+};
+
+// ===== v1.1.0 도장 신사 유물 소환 & 각성 =====
+export const SHRINE_SUMMON_COST = 800;
+export const SHRINE_MULTI_COST = 7200;
+export const SHRINE_LEGENDARY_PITY = 30;
+export const MAX_EQUIPPED_RELICS = 3;
+export const MAX_RELIC_LEVEL = 5;
+export const RELIC_MAX_DUPLICATE_REFUND = 400;
+export const RELIC_MAX_DUPLICATE_REFUND_BY_RARITY: Record<RelicRarity, number> = {
+  rare: 400,
+  epic: 600,
+  legendary: 1000,
+  mythic: 1600,
+};
+export const RELIC_SHARDS_PER_LEVEL = [0, 1, 2, 3, 5] as const;
+
+export const RELIC_RARITY_META: Record<
+  RelicRarity,
+  { label: string; color: string; bg: string; ratePct: number }
+> = {
+  rare: { label: '희귀', color: '#1B8782', bg: '#ECFDF5', ratePct: 58 },
+  epic: { label: '영웅', color: '#7C3AED', bg: '#F5F3FF', ratePct: 30 },
+  legendary: { label: '전설', color: '#D97706', bg: '#FFFBEB', ratePct: 10 },
+  mythic: { label: '신화', color: '#BE123C', bg: '#FFF1F2', ratePct: 2 },
+};
+
+export const RELICS: Record<RelicId, RelicDef> = {
+  wooden_bell: {
+    id: 'wooden_bell',
+    name: '목탁 방울',
+    rarity: 'rare',
+    icon: '🔔',
+    desc: '획득 냥 영구 증가',
+    perLevelDesc: 'Lv당 냥 +8%',
+  },
+  wind_fan: {
+    id: 'wind_fan',
+    name: '질풍 부채',
+    rarity: 'rare',
+    icon: '🪭',
+    desc: '일섬 도약 사거리 증가',
+    perLevelDesc: 'Lv당 사거리 +12px',
+  },
+  amber_charm: {
+    id: 'amber_charm',
+    name: '호박 집중 부적',
+    rarity: 'rare',
+    icon: '📿',
+    desc: '공중 슬로우 집중 시간 증가',
+    perLevelDesc: 'Lv당 집중 +0.25초',
+  },
+  thunder_drum: {
+    id: 'thunder_drum',
+    name: '뇌신의 북',
+    rarity: 'epic',
+    icon: '🥁',
+    desc: '처치 누적마다 주변 적에게 낙뢰',
+    perLevelDesc: 'Lv 상승 시 발동 간격 단축',
+  },
+  sakura_hairpin: {
+    id: 'sakura_hairpin',
+    name: '벚꽃 비녀',
+    rarity: 'epic',
+    icon: '🌺',
+    desc: '출격 피버 선충전 + 모든 피버 충전율 증가',
+    perLevelDesc: 'Lv당 시작 +12% · 충전 +6%',
+  },
+  golden_toad: {
+    id: 'golden_toad',
+    name: '황금 두꺼비',
+    rarity: 'epic',
+    icon: '🐸',
+    desc: '획득 냥 & 황금 저금통 적립률 증가',
+    perLevelDesc: 'Lv당 냥 +10% · 적립 +8%',
+  },
+  phoenix_feather: {
+    id: 'phoenix_feather',
+    name: '불사조 깃털',
+    rarity: 'legendary',
+    icon: '🪶',
+    desc: '매 출격 수호 방패 자동 장착 + 냥 보너스',
+    perLevelDesc: 'Lv당 냥 +12% · 방패 무적 +0.15초',
+  },
+  celestial_seal: {
+    id: 'celestial_seal',
+    name: '천상 옥새',
+    rarity: 'mythic',
+    icon: '👑',
+    desc: '보스 타격 +1 · 사거리 · 냥 대폭 강화',
+    perLevelDesc: 'Lv당 사거리 +15px · 냥 +18%',
+  },
+};
+
+export const RELIC_LIST: RelicDef[] = Object.values(RELICS);
+
+export const computeRelicBonuses = (
+  relics?: Partial<Record<RelicId, RelicSaveEntry>>,
+  equippedRelics?: readonly RelicId[],
+): ComputedRelicBonuses => {
+  const result: ComputedRelicBonuses = {
+    bonusRangePx: 0,
+    bonusGoldPct: 0,
+    bonusFocusSec: 0,
+    startingFever: 0,
+    feverGainPct: 0,
+    autoShield: false,
+    shieldInvulnBonusSec: 0,
+    bossBonusDamage: 0,
+    lightningEveryKills: 0,
+    lightningRadiusPx: 0,
+    piggyBankBonusPct: 0,
+  };
+  if (!relics || !equippedRelics || equippedRelics.length === 0) return result;
+
+  for (const id of equippedRelics) {
+    const entry = relics[id];
+    const lv = Math.max(0, Math.min(MAX_RELIC_LEVEL, entry?.level ?? 0));
+    if (lv <= 0) continue;
+    switch (id) {
+      case 'wooden_bell':
+        result.bonusGoldPct += lv * 8;
+        break;
+      case 'wind_fan':
+        result.bonusRangePx += lv * 12;
+        break;
+      case 'amber_charm':
+        result.bonusFocusSec += lv * 0.25;
+        break;
+      case 'thunder_drum':
+        result.lightningEveryKills =
+          result.lightningEveryKills === 0
+            ? Math.max(2, 6 - lv)
+            : Math.min(result.lightningEveryKills, Math.max(2, 6 - lv));
+        result.lightningRadiusPx = Math.max(result.lightningRadiusPx, 175 + lv * 18);
+        break;
+      case 'sakura_hairpin':
+        result.startingFever += lv * 12;
+        result.feverGainPct += lv * 6;
+        break;
+      case 'golden_toad':
+        result.bonusGoldPct += lv * 10;
+        result.piggyBankBonusPct += lv * 8;
+        break;
+      case 'phoenix_feather':
+        result.autoShield = true;
+        result.bonusGoldPct += lv * 12;
+        result.shieldInvulnBonusSec += Number((lv * 0.15).toFixed(2));
+        break;
+      case 'celestial_seal':
+        result.bossBonusDamage += 1;
+        result.bonusRangePx += lv * 15;
+        result.bonusGoldPct += lv * 18;
+        break;
+    }
+  }
+  result.startingFever = Math.min(90, result.startingFever);
+  return result;
+};
+
+// ===== v1.1.0 황금 저금통 =====
+export const PIGGY_BANK_UNLOCK_MIN = 2500;
+export const PIGGY_BANK_MAX = 6000;
+export const PIGGY_BANK_BASE_RATE = 0.3;
+
+// ===== v1.1.0 주간 천상 리그 시즌 =====
+export const getCurrentWeekKey = (now: Date = new Date()): string => {
+  const temp = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const dayNum = temp.getUTCDay() || 7;
+  temp.setUTCDate(temp.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(temp.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((temp.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${temp.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+};
+
+export const getWeeklyResetRemainingMs = (now: Date = new Date()): number => {
+  const day = now.getDay(); // 0=Sun, 1=Mon...
+  const daysUntilNextMon = day === 0 ? 1 : 8 - day;
+  const nextMon = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + daysUntilNextMon,
+    0,
+    0,
+    0,
+    0,
+  );
+  return Math.max(0, nextMon.getTime() - now.getTime());
+};
+
+export const getWeeklyRivals = (weekKey: string): RivalEntry[] => {
+  const seed = hashDateKey(weekKey);
+  return RIVAL_LEADERBOARD.map((rival, idx) => {
+    const jitter = ((seed + idx * 31) % 7) - 3; // -3..+3
+    const scale = 1 + jitter * 0.04;
+    const bestHeight = Math.max(40, Math.round(rival.bestHeight * scale));
+    const bestScore = Math.max(1500, Math.round(rival.bestScore * scale));
+    return {
+      ...rival,
+      id: `wk_${rival.id}`,
+      bestHeight,
+      bestScore,
+    };
+  });
+};
+
+export const computeWeeklyRank = (
+  weekKey: string,
+  weeklyHeight: number,
+  bestScore: number,
+): number => {
+  const rivals = getWeeklyRivals(weekKey);
+  return (
+    rivals.filter(
+      (r) =>
+        r.bestHeight > weeklyHeight ||
+        (r.bestHeight === weeklyHeight && r.bestScore > bestScore),
+    ).length + 1
+  );
+};
+
+export const getWeeklyLeagueReward = (
+  rank: number,
+  bestHeight: number,
+): { gold: number; tierLabel: string } => {
+  if (bestHeight < 50) return { gold: 0, tierLabel: '참가 기준 50m 미달' };
+  if (rank === 1) return { gold: 3000, tierLabel: '주간 천상 1위' };
+  if (rank <= 3) return { gold: 2000, tierLabel: '주간 최상위 (TOP 3)' };
+  if (rank <= 5) return { gold: 1200, tierLabel: '주간 상위 (TOP 5)' };
+  return { gold: 500, tierLabel: '주간 시즌 완주' };
+};
+
+// ===== v1.2.0 인런 비급 공명 시너지 (Scroll Synergies) =====
+export const SCROLL_SYNERGIES: Record<ScrollSynergyId, ScrollSynergyDef> = {
+  storm_inferno: {
+    id: 'storm_inferno',
+    name: '뇌화 폭풍',
+    badge: '⚡🔥 뇌화 폭풍',
+    requires: ['lightning_chain', 'flame_burst'],
+    desc: '화염 충격파 반경 165px 확장 + 2연속 낙뢰 동시 방출',
+    color: '#EA580C',
+  },
+  celestial_unleashed: {
+    id: 'celestial_unleashed',
+    name: '천상 무쌍',
+    badge: '🌀🌸 천상 무쌍',
+    requires: ['four_dashes', 'sakura_bloom'],
+    desc: '피버 충전 +25% 추가 · 무적 질주 종료 시 대시 +1 초과 충전',
+    color: '#D6537C',
+  },
+  golden_execution: {
+    id: 'golden_execution',
+    name: '황금 참수',
+    badge: '💰⚔️ 황금 참수',
+    requires: ['gold_magnet', 'boss_slayer'],
+    desc: '보스 타격마다 +15냥 즉석 드롭 · 보스 격파 냥 보상 2배',
+    color: '#B58110',
+  },
+  absolute_aegis: {
+    id: 'absolute_aegis',
+    name: '절대 결계',
+    badge: '🧘🛡️ 절대 결계',
+    requires: ['iron_mind', 'guardian_spirit'],
+    desc: '수호 방패 발동 시 반경 185px 정화 폭발 + 1.4초 무적 질주',
+    color: '#1B8782',
+  },
+};
+
+export const SCROLL_SYNERGY_LIST: ScrollSynergyDef[] = Object.values(SCROLL_SYNERGIES);
+
+export const getActiveScrollSynergies = (
+  owned: readonly RunScrollId[],
+): ScrollSynergyId[] =>
+  SCROLL_SYNERGY_LIST.filter((s) =>
+    s.requires.every((req) => owned.includes(req)),
+  ).map((s) => s.id);
+
+export const findCompletableSynergy = (
+  owned: readonly RunScrollId[],
+  candidate: RunScrollId,
+): ScrollSynergyDef | null => {
+  if (owned.includes(candidate)) return null;
+  for (const syn of SCROLL_SYNERGY_LIST) {
+    if (!syn.requires.includes(candidate)) continue;
+    const other = syn.requires[0] === candidate ? syn.requires[1] : syn.requires[0];
+    if (owned.includes(other)) return syn;
+  }
+  return null;
+};
+
+// ===== v1.2.0 계정 도감 수집 마스터리 & 전투력(CP) =====
+const RELIC_CP_WEIGHT: Record<RelicRarity, number> = {
+  rare: 90,
+  epic: 160,
+  legendary: 260,
+  mythic: 420,
+};
+
+export const computeCollectionMastery = (
+  save: Pick<PlayerSave, 'ownedBlades' | 'ownedSkins' | 'relics'>,
+): CollectionMasteryBonus => {
+  const extraBlades = Math.max(0, (save.ownedBlades?.length ?? 1) - 1);
+  const extraSkins = Math.max(0, (save.ownedSkins?.length ?? 1) - 1);
+  const totalRelicLevels = Object.values(save.relics ?? {}).reduce(
+    (sum, entry) => sum + Math.max(0, entry?.level ?? 0),
+    0,
+  );
+  return {
+    bonusRangePx: extraBlades * 4,
+    bonusGoldPct: extraBlades * 5 + extraSkins * 6 + totalRelicLevels * 2,
+    bonusFocusSec: Number((totalRelicLevels * 0.03).toFixed(2)),
+    extraBlades,
+    extraSkins,
+    totalRelicLevels,
+  };
+};
+
+export const computeCombatPower = (save: PlayerSave): number => {
+  const mastery = computeCollectionMastery(save);
+  const trainingCp =
+    save.training.slashWidth * 35 +
+    save.training.focusTime * 40 +
+    save.training.goldBonus * 25;
+  const blade = BLADES[save.equippedBlade];
+  const bladeCp = blade.bonusRange * 4 + blade.bonusGoldPct * 3;
+  const skin = CAT_SKINS[save.equippedSkin ?? 'classic'];
+  const skinCp = (skin?.bonusGoldPct ?? 0) * 5;
+  const relicCp = (save.equippedRelics ?? []).reduce((sum, rid) => {
+    const lv = save.relics?.[rid]?.level ?? 0;
+    if (lv <= 0) return sum;
+    return sum + RELIC_CP_WEIGHT[RELICS[rid].rarity] * lv;
+  }, 0);
+  const masteryCp =
+    mastery.extraBlades * 80 +
+    mastery.extraSkins * 60 +
+    mastery.totalRelicLevels * 30;
+  return 100 + trainingCp + bladeCp + skinCp + relicCp + masteryCp;
+};
+
+// ===== v1.2.0 / v1.4.0 신입 검객 7단계 출정 로드맵 (냥 과잉 억제 · 체감 아이템 전환) =====
+export const NEWCOMER_GRAND_REWARD_GOLD = 1500;
+export const NEWCOMER_GRAND_RELIC_ID: RelicId = 'phoenix_feather';
+
+export const NEWCOMER_JOURNEY_STEPS: readonly NewcomerStepDef[] = [
+  {
+    id: 'nj_first_run',
+    step: 1,
+    title: '첫 번째 일섬',
+    desc: '출격 1회 완료',
+    metric: 'totalRuns',
+    target: 1,
+    rewardGold: 200,
+  },
+  {
+    id: 'nj_training',
+    step: 2,
+    title: '도장 수련 입문',
+    desc: '검술 수련 1회 강화',
+    metric: 'totalTraining',
+    target: 1,
+    rewardGold: 250,
+    rewardShields: 1,
+  },
+  {
+    id: 'nj_height_100',
+    step: 3,
+    title: '100m 고지 돌파',
+    desc: '최고 고도 100m 달성',
+    metric: 'bestHeight',
+    target: 100,
+    rewardGold: 350,
+  },
+  {
+    id: 'nj_relic',
+    step: 4,
+    title: '신사 유물 영접',
+    desc: '유물 1종 이상 소환',
+    metric: 'ownedRelics',
+    target: 1,
+    rewardGold: 400,
+    rewardRevives: 1,
+  },
+  {
+    id: 'nj_boss',
+    step: 5,
+    title: '달마 관문 파훼',
+    desc: '요괴 달마 보스 1회 격파',
+    metric: 'totalBossesDefeated',
+    target: 1,
+    rewardGold: 500,
+  },
+  {
+    id: 'nj_blade',
+    step: 6,
+    title: '두 번째 명검',
+    desc: '명검 2자루 이상 보유',
+    metric: 'ownedBlades',
+    target: 2,
+    rewardGold: 600,
+    rewardShields: 2,
+  },
+  {
+    id: 'nj_height_250',
+    step: 7,
+    title: '월야 신사 정복',
+    desc: '최고 고도 250m 달성',
+    metric: 'bestHeight',
+    target: 250,
+    rewardGold: 800,
+  },
+] as const;
+
+// ===== v1.2.0 일일 출격 보물상자 (1 / 3 / 5판) =====
+export const DAILY_RUN_CHESTS: readonly DailyRunChestDef[] = [
+  { runsRequired: 1, label: '1판', rewardGold: 150 },
+  { runsRequired: 3, label: '3판', rewardGold: 250, rewardShields: 1 },
+  { runsRequired: 5, label: '5판', rewardGold: 500, rewardRevives: 1 },
+] as const;

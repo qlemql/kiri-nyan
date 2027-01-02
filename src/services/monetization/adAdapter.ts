@@ -15,7 +15,9 @@ export type RewardedPlacement =
   | 'booster_head_start'
   | 'daily_bounty_bonus'
   | 'trial_blade'
-  | 'shop_free_gold';
+  | 'shop_free_gold'
+  | 'scroll_reroll'
+  | 'shrine_free_draw';
 
 export interface AdUnitGroup {
   readonly rewarded: string;
@@ -330,6 +332,9 @@ export const showNativeInterstitialAd = async (): Promise<AdShowResult> => {
   }
   if (adInFlight) {
     return { shown: false, rewarded: false, busy: true, platform, adUnitId };
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { shown: false, rewarded: false, offline: true, platform, adUnitId };
   }
 
   adInFlight = true;

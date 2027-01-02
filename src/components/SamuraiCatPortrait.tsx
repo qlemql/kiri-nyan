@@ -75,7 +75,9 @@ export const SamuraiCatPortrait = ({
     }
 
     const tick = (now: number) => {
-      renderFrame((now - startMs) / 1000);
+      if (typeof document === 'undefined' || !document.hidden) {
+        renderFrame((now - startMs) / 1000);
+      }
       rafId = window.requestAnimationFrame(tick);
     };
     rafId = window.requestAnimationFrame(tick);

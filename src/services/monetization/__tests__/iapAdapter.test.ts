@@ -180,4 +180,59 @@ describe('iapAdapter production safety, localized pricing, and refund sync', () 
     expect(restored.entitlements.passVipActive).toBe(true);
     expect(restored.restoredOfferIds).toEqual(['climb_pass_vip']);
   });
+
+  it('retries transient getProducts failures once and matches Google Play colon-suffixed IDs', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('android');
+    vi.stubEnv('VITE_REVENUECAT_ANDROID_KEY', 'goog_retry_test_key');
+
+    mockPurchases.getProducts
+      .mockRejectedValueOnce(new Error('transient network error'))
+      .mockResolvedValueOnce({
+        products: [
+          {
+            identifier: 'starter_ronin:base',
+            priceString: '₩3,300',
+            currencyCode: 'KRW',
+          },
+          {
+            identifier: 'gold_big:standard',
+            priceString: '₩9,900',
+            currencyCode: 'KRW',
+          },
+        ],
+      });
+
+    const prices = await fetchLocalizedStorePrices({ retryDelayMs: 0 });
+    expect(mockPurchases.getProducts).toHaveBeenCalledTimes(2);
+    expect(prices.starter_ronin.available).toBe(true);
+    expect(prices.starter_ronin.priceString).toBe('₩3,300');
+    expect(prices.gold_big.available).toBe(true);
+    expect(prices.gold_big.priceString).toBe('₩9,900');
+  });
+
+  it('classifies purchase timeout cleanly and releases purchaseInFlight lock', async () => {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    vi.spyOn(Capacitor, 'getPlatform').mockReturnValue('ios');
+    vi.stubEnv('VITE_REVENUECAT_IOS_KEY', 'appl_timeout_test_key');
+
+    mockPurchases.getProducts.mockResolvedValue({
+      products: [{ identifier: 'com.kirinyan.slash.gold_small', priceString: '$1.99' }],
+    });
+    mockPurchases.purchaseStoreProduct.mockRejectedValueOnce(new Error('timeout'));
+
+    const timedOut = await executePurchase('gold_small');
+    expect(timedOut.verified).toBe(false);
+    expect(timedOut.errorCode).toBe('offline');
+    expect(timedOut.errorMessage).toContain('지연');
+
+    // Immediately retryable (lock was released)
+    mockPurchases.purchaseStoreProduct.mockResolvedValueOnce({
+      productIdentifier: 'com.kirinyan.slash.gold_small',
+      transaction: { transactionIdentifier: 'tx_ok', purchaseDate: '2027-01-02T00:00:00Z' },
+    });
+    const ok = await executePurchase('gold_small');
+    expect(ok.verified).toBe(true);
+    expect(ok.transactionId).toBe('tx_ok');
+  });
 });

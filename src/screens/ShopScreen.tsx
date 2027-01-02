@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, Coins, Gift, Package, RotateCcw, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Coins, Crown, Gift, Heart, RotateCcw, Shield, Sparkles, Swords } from 'lucide-react';
+import { GoldPill } from '@/components/GoldPill';
 import { SamuraiCatPortrait } from '@/components/SamuraiCatPortrait';
+import { SubScreenNav } from '@/components/SubScreenNav';
 import {
   CAT_SKIN_LIST,
   CONSUMABLE_BUNDLES,
   LUCKY_POUCH_COST,
   MAX_LUCKY_POUCH_PER_DAY,
+  PIGGY_BANK_MAX,
+  PIGGY_BANK_UNLOCK_MIN,
 } from '@/constants/gameData';
 import {
   isAdMobEnabled,
@@ -13,9 +17,11 @@ import {
   MAX_SHOP_FREE_GOLD_PER_DAY,
 } from '@/services/monetization/adAdapter';
 import {
+  findStoreOffer,
   getStoreOffers,
   resolveOfferDisplayPrice,
 } from '@/services/monetization/iapAdapter';
+import { slashAudio } from '@/services/audio/slashAudio';
 import { SHOP_FREE_GOLD_REWARD, useKiriStore } from '@/stores/useKiriStore';
 
 type ShopTab = 'all' | 'skins' | 'consumables' | 'iap';
@@ -43,21 +49,28 @@ export const ShopScreen = () => {
     runRestorePurchases,
     iapPrices,
     iapPricesLoaded,
+    iapPricesLoading,
     iapBusy,
     loadStorePrices,
+    canBreakPiggyBankToday,
   } = useKiriStore();
 
+  const offers = getStoreOffers();
+  const autoFetchedRef = useRef(false);
+
   useEffect(() => {
-    if (!iapPricesLoaded) {
+    if (autoFetchedRef.current) return;
+    const missingAny = offers.some((o) => !iapPrices[o.id]?.available);
+    if ((!iapPricesLoaded || missingAny) && !iapPricesLoading) {
+      autoFetchedRef.current = true;
       void loadStorePrices();
     }
-  }, [iapPricesLoaded, loadStorePrices]);
+  }, [iapPricesLoaded, iapPricesLoading, iapPrices, loadStorePrices, offers]);
 
   const [activeTab, setActiveTab] = useState<ShopTab>('all');
   const [lastPouchDrop, setLastPouchDrop] = useState<string | null>(null);
 
   const adEnabled = isAdMobEnabled();
-  const offers = getStoreOffers();
   const remainingFreeGold = getRemainingShopFreeGoldClaims();
   const canClaimFreeGold = canClaimShopFreeGold();
   const remainingLuckyPouch = getRemainingLuckyPouchClaims();
@@ -71,6 +84,14 @@ export const ShopScreen = () => {
   const showSkins = activeTab === 'all' || activeTab === 'skins';
   const showConsumables = activeTab === 'all' || activeTab === 'consumables';
   const showIap = activeTab === 'all' || activeTab === 'iap';
+  const piggyBankGold = save.piggyBankGold ?? 0;
+  const piggyCanBreakToday = canBreakPiggyBankToday();
+  const piggyReady = piggyBankGold >= PIGGY_BANK_UNLOCK_MIN && piggyCanBreakToday;
+  const piggyPct = Math.min(100, Math.round((piggyBankGold / PIGGY_BANK_MAX) * 100));
+  const goldSmallOffer = findStoreOffer('gold_small');
+  const piggyPriceDisplay = goldSmallOffer
+    ? resolveOfferDisplayPrice(goldSmallOffer, iapPrices, iapPricesLoaded)
+    : null;
 
   const handleFreeGold = () => {
     if (!canClaimFreeGold) return;
@@ -108,23 +129,10 @@ export const ShopScreen = () => {
           <ArrowLeft size={18} />
         </button>
         <h1 className="screen-title">상점</h1>
-        <div className="gold-pill">
-          <Coins size={16} className="gold-icon" />
-          <span>{save.gold.toLocaleString()}냥</span>
-        </div>
+        <GoldPill gold={save.gold} />
       </header>
 
-      <div
-        role="tablist"
-        aria-label="상점 카테고리"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, 1fr)',
-          gap: '6px',
-          padding: '0 16px 10px',
-          flexShrink: 0,
-        }}
-      >
+      <div className="segmented-tabs" role="tablist" aria-label="상점 카테고리">
         {SHOP_TABS.map((tab) => {
           const isSelected = activeTab === tab.id;
           return (
@@ -133,27 +141,20 @@ export const ShopScreen = () => {
               type="button"
               role="tab"
               aria-selected={isSelected}
-              onClick={() => setActiveTab(tab.id)}
-              style={{
-                padding: '8px 4px',
-                borderRadius: '12px',
-                border: `2px solid ${isSelected ? 'var(--vermilion)' : 'var(--ink)'}`,
-                background: isSelected ? 'var(--vermilion)' : 'var(--paper-card)',
-                color: isSelected ? '#FFFFFF' : 'var(--ink)',
-                fontFamily: 'var(--font-display)',
-                fontSize: '12px',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                boxShadow: isSelected ? '0 3px 0 var(--ink)' : '0 2px 0 var(--border-paper)',
+              className={`segmented-tab ${isSelected ? 'active' : ''}`}
+              onClick={() => {
+                slashAudio.playUiTap();
+                setActiveTab(tab.id);
               }}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.id === 'iap' && piggyReady && <span className="tab-dot" aria-hidden="true" />}
             </button>
           );
         })}
       </div>
 
-      <main className="page-scroll">
+      <main className="page-scroll page-enter">
         {showSkins && (
           <>
             <h2 className="sec-title">고양이 복장</h2>
@@ -168,29 +169,22 @@ export const ShopScreen = () => {
                     key={skin.id}
                     className={`ink-card ${isEquipped ? 'equipped' : ''}`}
                   >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '8px',
-                      }}
-                    >
-                      <SamuraiCatPortrait
-                        skinId={skin.id}
-                        bladeId={save.equippedBlade}
-                        size={54}
-                      />
-
-                      <span
-                        className="card-perk"
+                    <div className="shop-skin-top">
+                      <div
+                        className="shop-skin-portrait-ring"
                         style={{
-                          padding: '2px 7px',
-                          borderRadius: '999px',
-                          background: '#FFF3F0',
-                          border: '1px solid var(--vermilion)',
+                          borderColor: `${skin.accentColor}66`,
+                          background: `radial-gradient(circle at 45% 35%, #FFFFFF 0%, ${skin.accentColor}1C 100%)`,
                         }}
                       >
+                        <SamuraiCatPortrait
+                          skinId={skin.id}
+                          bladeId={save.equippedBlade}
+                          size={50}
+                        />
+                      </div>
+
+                      <span className="shop-skin-perk">
                         {skin.perkLabel}
                       </span>
                     </div>
@@ -200,7 +194,9 @@ export const ShopScreen = () => {
 
                     <button
                       type="button"
-                      className={`small-stamp-btn ${!isOwned && !canAfford ? 'locked' : ''}`}
+                      className={`small-stamp-btn ${
+                        !isOwned && !canAfford ? 'locked' : !isEquipped ? 'accent-vermilion' : ''
+                      }`}
                       disabled={isEquipped}
                       onClick={() => buyOrEquipSkin(skin.id)}
                     >
@@ -221,7 +217,7 @@ export const ShopScreen = () => {
           <>
             <h2 className="sec-title">비급 · 행운 주머니</h2>
 
-            <div className="row-card featured" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+            <div className="row-card featured lucky-pouch-card" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
               <div
                 style={{
                   display: 'flex',
@@ -230,27 +226,35 @@ export const ShopScreen = () => {
                   gap: '10px',
                 }}
               >
-                <div>
-                  <span className="offer-badge">일일 한정</span>
-                  <div className="card-name" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Sparkles size={16} color="var(--vermilion)" />
-                    <span>일일 행운 주머니 · {LUCKY_POUCH_COST}냥</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                  <div className="shop-item-icon-box tier-pouch" aria-hidden="true">
+                    <Sparkles size={19} />
                   </div>
-                  <div className="card-desc">
-                    부적·천상 출발 2장 + 250냥, 또는 최대 2,000냥 초대박!
-                  </div>
-                  <div
-                    className="card-desc"
-                    style={{ marginTop: '3px', fontWeight: 800, color: 'var(--ink)' }}
-                  >
-                    오늘 남은 횟수: {remainingLuckyPouch}/{MAX_LUCKY_POUCH_PER_DAY}
+                  <div style={{ minWidth: 0 }}>
+                    <span className="offer-badge">일일 한정</span>
+                    <div className="card-name">
+                      일일 행운 주머니 · {LUCKY_POUCH_COST}냥
+                    </div>
+                    <div className="card-desc">
+                      부적·천상 출발 2장 + 150냥, 또는 최대 2,000냥 초대박!
+                    </div>
+                    <div
+                      className="card-desc"
+                      style={{ marginTop: '3px', fontWeight: 800, color: 'var(--ink)' }}
+                    >
+                      오늘 남은 횟수: {remainingLuckyPouch}/{MAX_LUCKY_POUCH_PER_DAY}
+                    </div>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   className={`small-stamp-btn ${
-                    remainingLuckyPouch > 0 && save.gold < LUCKY_POUCH_COST ? 'locked' : ''
+                    remainingLuckyPouch > 0 && save.gold < LUCKY_POUCH_COST
+                      ? 'locked'
+                      : remainingLuckyPouch > 0
+                        ? 'accent-gold'
+                        : ''
                   }`}
                   disabled={remainingLuckyPouch <= 0}
                   onClick={handleOpenLuckyPouch}
@@ -260,19 +264,7 @@ export const ShopScreen = () => {
               </div>
 
               {lastPouchDrop && (
-                <div
-                  style={{
-                    marginTop: '4px',
-                    padding: '6px 10px',
-                    borderRadius: '10px',
-                    background: '#FFF3CD',
-                    border: '1.5px solid var(--gold-dark)',
-                    fontSize: '12px',
-                    fontWeight: 800,
-                    color: 'var(--ink)',
-                    textAlign: 'center',
-                  }}
-                >
+                <div className="lucky-pouch-drop">
                   🎉 최근 획득: {lastPouchDrop}
                 </div>
               )}
@@ -286,34 +278,28 @@ export const ShopScreen = () => {
               const canAfford = save.gold >= bundle.cost;
 
               return (
-                <div key={bundle.id} className="row-card">
-                  <div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
-                      {bundle.badge && <span className="offer-badge" style={{ marginBottom: 0 }}>{bundle.badge}</span>}
-                      <span
-                        style={{
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          background: '#E6F7F8',
-                          border: '1px solid var(--jade)',
-                          color: 'var(--jade)',
-                          fontSize: '11px',
-                          fontWeight: 800,
-                        }}
-                      >
-                        보유 {ownedCount}장
-                      </span>
+                <div key={bundle.id} className="row-card shop-bundle-row">
+                  <div className="shop-row-lead">
+                    <div className={`shop-item-icon-box tier-${bundle.boosterId}`} aria-hidden="true">
+                      {bundle.boosterId === 'shield' && <Shield size={18} />}
+                      {bundle.boosterId === 'headStart' && <Sparkles size={18} />}
+                      {bundle.boosterId === 'revive' && <Heart size={18} />}
                     </div>
-                    <div className="card-name" style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
-                      <Package size={15} />
-                      <span>{bundle.name}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '3px' }}>
+                        {bundle.badge && <span className="offer-badge" style={{ marginBottom: 0 }}>{bundle.badge}</span>}
+                        <span className="shop-owned-pill">
+                          보유 {ownedCount}장
+                        </span>
+                      </div>
+                      <div className="card-name">{bundle.name}</div>
+                      <div className="card-desc">{bundle.desc}</div>
                     </div>
-                    <div className="card-desc">{bundle.desc}</div>
                   </div>
 
                   <button
                     type="button"
-                    className={`small-stamp-btn ${!canAfford ? 'locked' : ''}`}
+                    className={`small-stamp-btn ${canAfford ? 'accent-vermilion' : 'locked'}`}
                     onClick={() => buyConsumableBundle(bundle.id)}
                   >
                     {bundle.cost.toLocaleString()}냥
@@ -351,6 +337,40 @@ export const ShopScreen = () => {
         {showIap && (
           <>
             <h2 className="sec-title">검객 보급품</h2>
+            <div className={`piggy-card ${piggyReady ? 'ready' : ''}`}>
+              <div className="piggy-card-head">
+                <div>
+                  <span className="offer-badge" style={{ marginBottom: 4 }}>
+                    {piggyReady ? '개봉 가능!' : '매 판 +30% 적립'}
+                  </span>
+                  <div className="card-name">🐷 황금 저금통</div>
+                </div>
+                <div className="piggy-amount">
+                  {piggyBankGold.toLocaleString()}
+                  <span> / {PIGGY_BANK_MAX.toLocaleString()}냥</span>
+                </div>
+              </div>
+              <div className="pity-track">
+                <div className="pity-fill piggy" style={{ width: `${piggyPct}%` }} />
+              </div>
+              <div className="card-desc">
+                {piggyPriceDisplay?.purchasable
+                  ? `출격마다 획득 냥의 30%가 무료로 추가 적립됩니다. 2,500냥 이상이면 ${piggyPriceDisplay.label}에 기본 2,500냥 + 저금통 전액을 수령합니다!`
+                  : '출격마다 획득 냥의 30%가 무료로 추가 적립됩니다. 2,500냥 이상이면 소형 냥 주머니 구매 시 기본 2,500냥 + 저금통 전액을 수령합니다!'}
+              </div>
+              <button
+                type="button"
+                className={`stamp-btn ${piggyReady ? 'gold' : 'paper'} compact`}
+                disabled={!piggyReady || iapBusy}
+                onClick={() => openOffer('gold_small')}
+              >
+                {piggyReady
+                  ? `지금 깨기 · 총 ${(2500 + piggyBankGold).toLocaleString()}냥${piggyPriceDisplay?.purchasable ? ` (${piggyPriceDisplay.label})` : ''}`
+                  : !piggyCanBreakToday
+                    ? '오늘 개봉 완료 · 내일 다시 개봉 가능'
+                    : `2,500냥 달성 시 개봉 가능 (${Math.max(0, PIGGY_BANK_UNLOCK_MIN - piggyBankGold).toLocaleString()}냥 남음)`}
+              </button>
+            </div>
             {offers.map((offer) => {
               const isOwned =
                 (offer.id === 'remove_ads' && save.adsRemoved) ||
@@ -363,19 +383,51 @@ export const ShopScreen = () => {
                 offer.id === 'climb_pass_vip' ||
                 offer.id === 'master_bundle';
 
+              const isGoldBigFirst =
+                offer.id === 'gold_big' && !save.goldBigFirstBought;
               const display = resolveOfferDisplayPrice(offer, iapPrices, iapPricesLoaded);
+              const badgeText = isGoldBigFirst
+                ? '첫 구매 2배 · 30,000냥!'
+                : offer.id === 'gold_big'
+                  ? '최고 혜택'
+                  : offer.badge;
+
+              const isFlagship =
+                offer.id === 'starter_ronin' || offer.id === 'master_bundle';
+              const isGoldTier =
+                isGoldBigFirst || offer.id === 'climb_pass_vip';
+              const btnAccentClass = isFlagship
+                ? 'accent-vermilion'
+                : isGoldTier
+                  ? 'accent-gold'
+                  : '';
 
               return (
-                <div key={offer.id} className={`row-card ${isFeatured ? 'featured' : ''}`}>
-                  <div>
-                    {offer.badge && <span className="offer-badge">{offer.badge}</span>}
-                    <div className="card-name">{offer.name}</div>
-                    <div className="card-desc">{offer.description}</div>
+                <div
+                  key={offer.id}
+                  className={`row-card shop-offer-row ${isFeatured ? 'featured' : ''} ${
+                    isFlagship ? 'tier-flagship' : isGoldTier ? 'tier-gold' : ''
+                  }`}
+                >
+                  <div className="shop-row-lead">
+                    <div className={`shop-offer-emblem tier-${offer.id}`} aria-hidden="true">
+                      {offer.id === 'starter_ronin' && <Swords size={18} />}
+                      {offer.id === 'climb_pass_vip' && <Crown size={18} />}
+                      {offer.id === 'remove_ads' && <Sparkles size={18} />}
+                      {offer.id === 'master_bundle' && <Crown size={18} />}
+                      {offer.id === 'gold_small' && <Coins size={18} />}
+                      {offer.id === 'gold_big' && <Gift size={18} />}
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      {badgeText && <span className="offer-badge">{badgeText}</span>}
+                      <div className="card-name">{offer.name}</div>
+                      <div className="card-desc">{offer.description}</div>
+                    </div>
                   </div>
 
                   <button
                     type="button"
-                    className={`small-stamp-btn ${!isOwned && !display.purchasable ? 'locked' : ''}`}
+                    className={`small-stamp-btn ${btnAccentClass} ${!isOwned && !display.purchasable ? 'locked' : ''}`}
                     disabled={isOwned || !display.purchasable || iapBusy}
                     onClick={() => openOffer(offer.id)}
                   >
@@ -449,6 +501,8 @@ export const ShopScreen = () => {
           )}
         </footer>
       </main>
+
+      <SubScreenNav active="shop" />
     </>
   );
 };

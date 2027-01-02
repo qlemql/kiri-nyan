@@ -1,29 +1,48 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Swords } from 'lucide-react';
 import { YokaiTargetIcon } from '@/components/SamuraiCatPortrait';
 import { useKiriStore } from '@/stores/useKiriStore';
 
-const TOTAL_STEPS = 3;
+const TOTAL_STEPS = 4;
 
 export const TutorialModal = () => {
-  const { tutorialOpen, completeTutorial, setTutorialOpen } = useKiriStore();
+  const { tutorialOpen, completeTutorial } = useKiriStore();
   const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    if (!tutorialOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setStep(0);
+        completeTutorial(true);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [tutorialOpen, completeTutorial]);
 
   if (!tutorialOpen) return null;
 
   const handleClose = () => {
     setStep(0);
-    completeTutorial();
+    completeTutorial(false);
   };
 
   const handleSkip = () => {
     setStep(0);
-    setTutorialOpen(false);
-    completeTutorial();
+    completeTutorial(true);
   };
 
   return (
-    <div className="overlay-bg" role="dialog" aria-modal="true" aria-label="게임 가이드">
+    <div
+      className="overlay-bg"
+      role="dialog"
+      aria-modal="true"
+      aria-label="게임 가이드"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleSkip();
+      }}
+    >
       <div className="scroll-modal tutorial-modal">
         <div className="tutorial-top-row">
           <span className="tutorial-step-pill">
@@ -164,8 +183,34 @@ export const TutorialModal = () => {
 
               <div className="tutorial-item">
                 <YokaiTargetIcon kind="boss" size={44} className="tutorial-icon" />
-                <div className="tutorial-item-name">요괴 달마 보스</div>
-                <div className="tutorial-item-desc">120m~ 관문 보스(HP 3~9) · 화살 반사 시 2칸 타격!</div>
+                <div className="tutorial-item-name">관문 보스 3종</div>
+                <div className="tutorial-item-desc">120m~ 달마·장군·구미호 · HP 50% 광폭화 · 화살 반사 2타!</div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="tutorial-body">
+            <h2 className="modal-heading">비급 공명 · 유물 · 명검</h2>
+            <p className="card-desc">매 판 새로운 빌드를 완성하고 계정을 영구 강화하세요!</p>
+
+            <div className="tutorial-tips-list">
+              <div className="tutorial-tip-row">
+                <span className="tutorial-tip-badge">비급</span>
+                <span>고도 구간·보스 격파 시 <strong>비급 3택 1</strong>으로 즉시 강화</span>
+              </div>
+              <div className="tutorial-tip-row">
+                <span className="tutorial-tip-badge">공명</span>
+                <span>짝이 맞는 비급 2개를 모으면 <strong>뇌화 폭풍 · 황금 참수</strong> 등 공명 각성!</span>
+              </div>
+              <div className="tutorial-tip-row">
+                <span className="tutorial-tip-badge">유물</span>
+                <span>도장 <strong>신사 유물</strong> 소환(30회 천장) · 최대 3슬롯 장착</span>
+              </div>
+              <div className="tutorial-tip-row">
+                <span className="tutorial-tip-badge">명검</span>
+                <span>6자루 모든 명검에 <strong>고유 패시브</strong>(4회 대시·방패 파쇄·낙뢰 등) 탑재</span>
               </div>
             </div>
           </div>

@@ -36,6 +36,10 @@ describe('GA4 / Firebase Analytics telemetry', () => {
 
     expect(parseKrwPriceValue('₩3,300')).toBe(3300);
     expect(parseKrwPriceValue('₩11,000')).toBe(11000);
+    expect(parseKrwPriceValue('$2.99')).toBe(2.99);
+    expect(parseKrwPriceValue('€4,99')).toBe(4.99);
+    expect(parseKrwPriceValue('$1,299.50')).toBe(1299.5);
+    expect(parseKrwPriceValue('')).toBe(0);
   });
 
   it('initializes gtag.js and fires app_open when VITE_GA4_MEASUREMENT_ID is configured', () => {

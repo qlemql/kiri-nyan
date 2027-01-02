@@ -1,6 +1,5 @@
 import {
   Award,
-  Coins,
   Flame,
   HelpCircle,
   Settings,
@@ -11,18 +10,31 @@ import {
   Swords,
   Trophy,
 } from 'lucide-react';
+import { GoldPill } from '@/components/GoldPill';
 import { SamuraiCatPortrait } from '@/components/SamuraiCatPortrait';
 import {
   BLADES,
   CAT_SKINS,
+  computeCombatPower,
+  computeWeeklyRank,
+  DAILY_RUN_CHESTS,
+  getCurrentWeekKey,
   getLeagueForHeight,
   getTodayDailyChallenge,
+  getTrainingCost,
+  getWeeklyLeagueReward,
   IDLE_MIN_GOLD,
+  PIGGY_BANK_UNLOCK_MIN,
   PRE_RUN_BOOSTERS,
+  RELICS,
+  TRAINING_META,
 } from '@/constants/gameData';
 import { isAdMobEnabled } from '@/services/monetization/adAdapter';
+import { slashAudio } from '@/services/audio/slashAudio';
 import { STARTER_OFFER_WINDOW_MS, useKiriStore } from '@/stores/useKiriStore';
-import type { PreRunBoosterId } from '@/types';
+import type { PreRunBoosterId, TrainingKey } from '@/types';
+
+const TRAINING_KEYS: TrainingKey[] = ['slashWidth', 'focusTime', 'goldBonus'];
 
 const getTodayKey = (): string => {
   const now = new Date();
@@ -65,6 +77,9 @@ export const HomeScreen = () => {
     claimIdleGold,
     startDailyChallenge,
     claimDailyChallenge,
+    claimDailyRunChest,
+    canBreakPiggyBankToday,
+    canUseDailyFreeShrine,
     getUnclaimedPassAndAchievementCount,
   } = useKiriStore();
 
@@ -86,6 +101,24 @@ export const HomeScreen = () => {
 
   const unclaimedPassCount = getUnclaimedPassAndAchievementCount();
   const league = getLeagueForHeight(save.bestHeight);
+  const combatPower = computeCombatPower(save);
+  const equippedRelics = save.equippedRelics ?? [];
+  const canFreeShrine = canUseDailyFreeShrine();
+  const canAffordTraining = TRAINING_KEYS.some((key) => {
+    const lv = save.training[key];
+    return lv < TRAINING_META[key].maxLevel && save.gold >= getTrainingCost(key, lv);
+  });
+  const dojoNeedsAttention = canFreeShrine || canAffordTraining;
+  const piggyReady =
+    canBreakPiggyBankToday() && (save.piggyBankGold ?? 0) >= PIGGY_BANK_UNLOCK_MIN;
+  const weekKey = getCurrentWeekKey();
+  const weeklyHeight = save.weeklyKey === weekKey ? (save.weeklyBestHeight ?? 0) : 0;
+  const weeklyRank = computeWeeklyRank(weekKey, weeklyHeight, save.bestScore);
+  const canClaimWeekly =
+    save.weeklyClaimedKey !== weekKey && getWeeklyLeagueReward(weeklyRank, weeklyHeight).gold > 0;
+  const runsToday = save.dailyRunsDate === todayKey ? (save.dailyRunsToday ?? 0) : 0;
+  const claimedChestsToday =
+    save.dailyRunsDate === todayKey ? (save.claimedDailyRunChests ?? []) : [];
 
   const starterRemainingMs =
     starterOfferFirstSeenAt !== null
@@ -168,29 +201,33 @@ export const HomeScreen = () => {
       </div>
 
       <header className="top-header home-header">
-        <button
-          type="button"
-          className="gold-pill glass"
+        <GoldPill
+          gold={save.gold}
+          glass
           onClick={() => goTo('shop')}
-          aria-label="상점으로 이동"
-        >
-          <Coins size={16} className="gold-icon" />
-          <span>{save.gold.toLocaleString()}냥</span>
-        </button>
+          ariaLabel="상점으로 이동"
+        />
 
         <div className="header-btns">
           <button
             type="button"
-            className="ink-icon-btn glass-circle"
-            onClick={() => setRankingOpen(true)}
+            className="ink-icon-btn glass-circle has-badge"
+            onClick={() => {
+              slashAudio.playUiTap();
+              setRankingOpen(true);
+            }}
             aria-label="랭킹"
           >
             <Trophy size={16} />
+            {canClaimWeekly && <span className="alert-dot" aria-hidden="true" />}
           </button>
           <button
             type="button"
             className="ink-icon-btn glass-circle"
-            onClick={() => setTutorialOpen(true)}
+            onClick={() => {
+              slashAudio.playUiTap();
+              setTutorialOpen(true);
+            }}
             aria-label="게임 가이드"
           >
             <HelpCircle size={16} />
@@ -198,7 +235,10 @@ export const HomeScreen = () => {
           <button
             type="button"
             className="ink-icon-btn glass-circle"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              slashAudio.playUiTap();
+              setSettingsOpen(true);
+            }}
             aria-label="설정"
           >
             <Settings size={16} />
@@ -206,17 +246,26 @@ export const HomeScreen = () => {
         </div>
       </header>
 
-      <main className="home-main">
+      <main className="home-main page-enter">
         <section className="home-hero-block">
           <div className="hero-medallion-wrap">
-            <div className="hero-medallion">
+            <span className="hero-medallion-orbit" aria-hidden="true" />
+            <button
+              type="button"
+              className="hero-medallion hero-medallion-btn"
+              onClick={() => {
+                slashAudio.playUiTap();
+                goTo('dojo');
+              }}
+              aria-label="복장 및 명검 변경"
+            >
               <SamuraiCatPortrait
                 skinId={save.equippedSkin ?? 'classic'}
                 bladeId={trialBladeId ?? save.equippedBlade}
                 size={104}
                 animated
               />
-            </div>
+            </button>
             {skin.id !== 'classic' && (
               <span className="hero-skin-tag">{skin.name}</span>
             )}
@@ -235,19 +284,42 @@ export const HomeScreen = () => {
           <h1 className="hero-title">일섬! 벚꽃 냥</h1>
           <p className="hero-sub">꾹 눌러 슬로우 조준 · 손 떼면 공중 연쇄 일섬</p>
 
-          <button
-            type="button"
-            className="hero-record-bar"
-            onClick={() => setRankingOpen(true)}
-            aria-label="리그 랭킹 열기"
-          >
-            <span className="hero-record-league">{league.badge}</span>
-            <span className="hero-record-sep" aria-hidden="true" />
-            <span>{save.bestHeight}m</span>
-            <span className="hero-record-sep" aria-hidden="true" />
-            <span className="hero-record-score">{save.bestScore.toLocaleString()}점</span>
-            <span className="title-stamp-arrow" aria-hidden="true">›</span>
-          </button>
+          <div className="hero-profile-strip">
+            <button
+              type="button"
+              className="hero-record-bar"
+              onClick={() => {
+                slashAudio.playUiTap();
+                setRankingOpen(true);
+              }}
+              aria-label="리그 랭킹 열기"
+            >
+              <span className="hero-record-league">{league.badge}</span>
+              <span className="hero-record-sep" aria-hidden="true" />
+              <span>{save.bestHeight}m</span>
+              <span className="hero-record-sep" aria-hidden="true" />
+              <span className="hero-record-score">{save.bestScore.toLocaleString()}점</span>
+              <span className="title-stamp-arrow" aria-hidden="true">›</span>
+            </button>
+
+            <button
+              type="button"
+              className="cp-pill clickable"
+              onClick={() => {
+                slashAudio.playUiTap();
+                goTo('dojo');
+              }}
+              aria-label={`전투력 ${combatPower.toLocaleString()}`}
+            >
+              <span>⚔️ 전투력 {combatPower.toLocaleString()}</span>
+              {equippedRelics.length > 0 && (
+                <span className="cp-relic-icons" aria-hidden="true">
+                  {equippedRelics.map((rid) => RELICS[rid].icon).join(' ')}
+                </span>
+              )}
+              <span className="title-stamp-arrow" aria-hidden="true">›</span>
+            </button>
+          </div>
 
           {trialBladeId && (
             <div className="hero-trial-chip">
@@ -287,6 +359,44 @@ export const HomeScreen = () => {
               </div>
             </div>
           )}
+
+          <div className="daily-run-chest-bar" role="region" aria-label="오늘의 출격 보물상자">
+            <div className="daily-run-chest-head">
+              <span>오늘의 출격 상자</span>
+              <strong>{runsToday} / 5판</strong>
+            </div>
+            <div className="chest-progress-track" aria-hidden="true">
+              <div
+                className="chest-progress-fill"
+                style={{ width: `${Math.min(100, Math.round((runsToday / 5) * 100))}%` }}
+              />
+            </div>
+            <div className="daily-run-chest-grid">
+              {DAILY_RUN_CHESTS.map((chest) => {
+                const claimed = claimedChestsToday.includes(chest.runsRequired);
+                const ready = runsToday >= chest.runsRequired && !claimed;
+                return (
+                  <button
+                    key={chest.runsRequired}
+                    type="button"
+                    className={`chest-step-btn ${ready ? 'ready' : ''} ${claimed ? 'done' : ''}`}
+                    disabled={!ready}
+                    onClick={() => claimDailyRunChest(chest.runsRequired)}
+                  >
+                    <span className="chest-step-label">
+                      {claimed ? '✓ ' : ready ? '🎁 ' : ''}
+                      {chest.label}
+                    </span>
+                    <span className="chest-step-reward">
+                      +{chest.rewardGold}냥
+                      {chest.rewardShields ? ' · 부적' : ''}
+                      {chest.rewardRevives ? ' · 부활' : ''}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="lobby-card accent-vermilion" role="region" aria-label="오늘의 시련">
             <div className="lobby-card-copy">
@@ -362,7 +472,7 @@ export const HomeScreen = () => {
                   className="booster-free-chip"
                   onClick={() => requestFreeBoosterAd('shield')}
                 >
-                  무료
+                  🎬 무료
                 </button>
               )}
             </div>
@@ -393,7 +503,7 @@ export const HomeScreen = () => {
                   className="booster-free-chip"
                   onClick={() => requestFreeBoosterAd('headStart')}
                 >
-                  무료
+                  🎬 무료
                 </button>
               )}
             </div>
@@ -402,7 +512,10 @@ export const HomeScreen = () => {
           <button
             type="button"
             className="stamp-btn vermilion hero-play-btn"
-            onClick={() => goTo('play')}
+            onClick={() => {
+              slashAudio.playUiTap();
+              goTo('play');
+            }}
           >
             <Swords size={21} />
             <span>바로 출격</span>
@@ -411,17 +524,24 @@ export const HomeScreen = () => {
           <nav className="bottom-glass-dock" aria-label="하단 메뉴">
             <button
               type="button"
-              className="dock-tab-btn"
-              onClick={() => goTo('dojo')}
+              className="dock-tab-btn has-badge"
+              onClick={() => {
+                slashAudio.playUiTap();
+                goTo('dojo');
+              }}
             >
               <Sword size={18} />
               <span>도장</span>
+              {dojoNeedsAttention && <span className="alert-dot" aria-hidden="true" />}
             </button>
 
             <button
               type="button"
               className="dock-tab-btn has-badge"
-              onClick={() => goTo('pass')}
+              onClick={() => {
+                slashAudio.playUiTap();
+                goTo('pass');
+              }}
             >
               <Award size={18} />
               <span>임무·패스</span>
@@ -437,11 +557,15 @@ export const HomeScreen = () => {
 
             <button
               type="button"
-              className="dock-tab-btn"
-              onClick={() => goTo('shop')}
+              className="dock-tab-btn has-badge"
+              onClick={() => {
+                slashAudio.playUiTap();
+                goTo('shop');
+              }}
             >
               <Store size={18} />
               <span>상점</span>
+              {piggyReady && <span className="alert-dot" aria-hidden="true" />}
             </button>
           </nav>
         </section>

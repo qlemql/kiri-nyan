@@ -1449,6 +1449,27 @@ export function drawStylizedYokaiTarget(
     ctx.lineTo(2, 8);
     ctx.fill();
   } else if (t.kind === 'boss') {
+    // 3종 보스 시각 차별화 (0 KB 프로시저럴 오버레이: 달마 / 철갑 수호장군 / 구미호 영주)
+    if (t.bossArchetype === 'kitsune' && t.isPhasedOut) {
+      ctx.globalAlpha = 0.38;
+    }
+
+    // 광폭화 (HP 50% 이하) 진홍 화염 오라 링
+    if (t.bossEnraged) {
+      const pulse = Math.sin(timeSec * 14) * 4;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 9 + pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(225, 29, 72, 0.16)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 14 + pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // 거대 쇼군 요괴 달마 (보스)
     if (t.fireTimer !== undefined && t.fireTimer < 0.75) {
       const aimAngle = Math.atan2(playerY - t.y, playerX - t.x);
@@ -1466,13 +1487,38 @@ export function drawStylizedYokaiTarget(
       ctx.restore();
     }
 
-    // 회전 귀화 3개
+    // 회전 귀화 / 구미호 영혼구 3개
+    const orbColor =
+      t.bossArchetype === 'kitsune'
+        ? '#A855F7'
+        : t.bossArchetype === 'shogun'
+          ? '#94A3B8'
+          : '#FACC15';
     for (let i = 0; i < 3; i += 1) {
-      const oa = timeSec * 2.2 + (i * Math.PI * 2) / 3;
-      ctx.fillStyle = '#FACC15';
+      const oa = timeSec * (t.bossEnraged ? 3.8 : 2.2) + (i * Math.PI * 2) / 3;
+      ctx.fillStyle = orbColor;
       ctx.beginPath();
-      ctx.arc(Math.cos(oa) * (r + 11), Math.sin(oa) * (r + 11), 3.4, 0, Math.PI * 2);
+      ctx.arc(Math.cos(oa) * (r + 12), Math.sin(oa) * (r + 12), t.bossArchetype === 'kitsune' ? 5 : 3.4, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // 철갑 수호장군 회전 철방패 아크
+    if (t.bossArchetype === 'shogun') {
+      const sa = t.shieldAngle ?? Math.PI / 2;
+      ctx.save();
+      ctx.rotate(sa);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 9;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 9, -0.92, 0.92);
+      ctx.stroke();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, r + 9, -0.82, 0.82);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // 쇼군 황금 쿠와가타 쌍뿔

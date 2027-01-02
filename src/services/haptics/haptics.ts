@@ -8,12 +8,21 @@ class HapticsManager {
     this.enabled = enabled;
   };
 
+  private vibrateWeb = (pattern: number | number[]): void => {
+    if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+    try {
+      navigator.vibrate(pattern);
+    } catch {
+      // Restricted WebView vibration API 무시
+    }
+  };
+
   light = (): void => {
     if (!this.enabled) return;
     if (Capacitor.isNativePlatform()) {
       void Haptics.impact({ style: ImpactStyle.Light }).catch(() => undefined);
-    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(8);
+    } else {
+      this.vibrateWeb(8);
     }
   };
 
@@ -21,8 +30,8 @@ class HapticsManager {
     if (!this.enabled) return;
     if (Capacitor.isNativePlatform()) {
       void Haptics.selectionChanged().catch(() => undefined);
-    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(4);
+    } else {
+      this.vibrateWeb(4);
     }
   };
 
@@ -33,8 +42,8 @@ class HapticsManager {
       void Haptics.impact({
         style: isMulti ? ImpactStyle.Heavy : ImpactStyle.Medium,
       }).catch(() => undefined);
-    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate(isMulti ? [16, 12, 24] : 18);
+    } else {
+      this.vibrateWeb(isMulti ? [16, 12, 24] : 18);
     }
   };
 
@@ -42,8 +51,8 @@ class HapticsManager {
     if (!this.enabled) return;
     if (Capacitor.isNativePlatform()) {
       void Haptics.impact({ style: ImpactStyle.Heavy }).catch(() => undefined);
-    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate([20, 15, 25]);
+    } else {
+      this.vibrateWeb([20, 15, 25]);
     }
   };
 
@@ -51,8 +60,8 @@ class HapticsManager {
     if (!this.enabled) return;
     if (Capacitor.isNativePlatform()) {
       void Haptics.notification({ type: NotificationType.Success }).catch(() => undefined);
-    } else if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      navigator.vibrate([12, 20, 22]);
+    } else {
+      this.vibrateWeb([12, 20, 22]);
     }
   };
 }
